@@ -18,7 +18,7 @@
     { folder: 'camera02', name: '倉庫 奥', sky: '#2d3b52', floor: '#4f5866', shelf: '#6b7d4f' },
     { folder: 'camera03', name: '駐車場', sky: '#3c5a7a', floor: '#3d4148', shelf: '#9a9a9a' },
     { folder: 'camera04', name: '通用口', sky: '#3a3350', floor: '#55505f', shelf: '#7a5c6e' },
-    { folder: 'camera05', name: '制御盤 LED', panel: true },
+    { folder: 'camera05', name: '制御盤', panel: true },
   ];
 
   /* camera05 の制御盤のランプ(LED)。運転は20分ごとに点いたり消えたり、異常はときどき点く、電源はいつも点いている */

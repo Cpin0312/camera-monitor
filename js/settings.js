@@ -7,7 +7,7 @@
     { id: 'change', name: '前回からの大きな変化' },
     { id: 'baseline', name: '基準画像との違い' },
     { id: 'region', name: '指定範囲の変化' },
-    { id: 'led', name: 'LEDの変化' },
+    { id: 'led', name: '監視範囲の点灯・消灯' },
   ];
 
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
@@ -87,7 +87,7 @@
       interval: n.defaultInterval,
       enabled: true,
       alerts: defaultCameraAlerts(n.defaultSens),
-      leds: [], // LEDの検査枠 { id, name, rect: {x, y, w, h}(写真に対する割合), threshold }
+      leds: [], // 監視範囲(LEDなどの明るさを見る枠) { id, name, rect: {x, y, w, h}(写真に対する割合), threshold }
       // 知らせ方。default: 一括の設定に従う / off: このカメラは知らせない / custom: このカメラだけ ways で選ぶ
       notify: defaultCameraNotify(),
     };
@@ -106,12 +106,12 @@
     return { mode, ways };
   }
 
-  /* 検査枠の次の名前。描いた順に LED1、LED2 … と付ける(空いている番号を使う) */
+  /* 監視範囲の次の名前。描いた順に 監視範囲1、監視範囲2 … と付ける(空いている番号を使う) */
   function nextLedName(leds) {
     const used = new Set((leds || []).map((l) => l.name));
     let i = 1;
-    while (used.has('LED' + i)) i++;
-    return 'LED' + i;
+    while (used.has('監視範囲' + i)) i++;
+    return '監視範囲' + i;
   }
 
   function newLed(leds, rect) {
@@ -133,7 +133,7 @@
     if (!isFinite(th)) th = LED_DEFAULT_THRESHOLD;
     return {
       id: String((l && l.id) || ('led_' + Math.random().toString(36).slice(2, 10))),
-      name: String((l && l.name) || 'LED').slice(0, 40),
+      name: String((l && l.name) || '監視範囲').slice(0, 40),
       rect: rect,
       threshold: Math.min(255, Math.max(0, th)),
     };

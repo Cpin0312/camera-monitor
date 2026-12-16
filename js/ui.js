@@ -135,7 +135,7 @@
   document.addEventListener('pointerdown', () => CM.unlockAudio(), { once: true });
 
   /* 写真の読み込み。data-cam と data-file を持つ箱に画像を入れる。
-   * data-rect(見張る範囲)や data-leds(LEDの検査枠)があれば、写真の上に重ねて描く */
+   * data-rect(変化を見る範囲)や data-leds(監視範囲)があれば、写真の上に重ねて描く */
   async function hydrate(scope) {
     for (const box of $$('[data-file]', scope)) {
       if (box.dataset.done) continue;
@@ -322,9 +322,9 @@
       : rec.result === 'fail' ? '<div class="noimg">撮影失敗<br><span class="muted">' + esc(rec.reason || '') + '</span></div>'
         : '<div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(rec.file) + '"' + ledAttr(rec.leds, rec.ledChanges) + '>読み込み中…</div>';
 
-    // LEDの検査枠(写真の横の一覧)
+    // 監視範囲(写真の横の一覧)
     const ledPanel = (cam.leds && cam.leds.length)
-      ? '<div class="panel" style="margin-top:12px"><h3>LED検査' + (rec ? '<span class="muted" style="font-weight:normal">  ' + U.hm(new Date(rec.taken)) + ' の写真</span>' : '') + '</h3>' +
+      ? '<div class="panel" style="margin-top:12px"><h3>監視範囲' + (rec ? '<span class="muted" style="font-weight:normal">  ' + U.hm(new Date(rec.taken)) + ' の写真</span>' : '') + '</h3>' +
         ledListHtml(rec && rec.leds, rec && rec.ledChanges, !rec ? 'まだ写真がありません' : rec.result === 'fail' ? '取得に失敗したので判定していません' : 'この写真では判定していません') + '</div>'
       : '';
 
@@ -595,7 +595,7 @@
       '<button id="histCsv">撮影記録をCSVで書き出す</button></div></div>' +
       '<div class="muted" style="margin-bottom:8px">' + h.items.length + '件' + (h.items.length > h.shown ? '(新しい順に' + h.shown + '件を表示)' : '') + '。写真を押すと大きく見られます。</div>' +
       (!items.length ? '<div class="noimg" style="padding:30px">条件に合う撮影記録はありません</div>'
-        : h.view === 'list' ? '<div class="panel" style="padding:0"><table class="list hlist"><thead><tr><th></th><th>日時</th><th>カメラ</th><th>結果</th><th>アラート</th><th>LED</th><th>ファイル名</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
+        : h.view === 'list' ? '<div class="panel" style="padding:0"><table class="list hlist"><thead><tr><th></th><th>日時</th><th>カメラ</th><th>結果</th><th>アラート</th><th>監視範囲</th><th>ファイル名</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
           : '<div class="hgrid">' + cards + '</div>') +
       (h.items.length > h.shown ? '<div class="row" style="justify-content:center;margin-top:12px"><button id="histMore">もっと見る</button></div>' : '');
     hydrate(view);
@@ -743,7 +743,7 @@
       change: 'ひとつ前の写真と比べて',
       baseline: '登録した基準画像(ふだんの様子)と比べて',
       region: '下で囲んだ範囲だけを、ひとつ前の写真と比べて',
-      led: 'LED検査枠の点灯・消灯が変わったとき(枠は下で描きます)',
+      led: '監視範囲の点灯・消灯が変わったとき(監視範囲は下で描きます)',
     };
     const alertRow = (t) => '<label><input type="checkbox" data-al="' + t.id + '"' + (a[t.id].on ? ' checked' : '') + '> ' + t.name + '</label><div>' +
       (t.id === 'fail' || t.id === 'led' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
@@ -771,10 +771,10 @@
       S.NOTIFY_WAYS.map((k) => '<label><input type="checkbox" data-cn="' + k + '"' + (cam.notify.ways[k] ? ' checked' : '') + '> ' + WAY_NAME[k] + '</label>').join('') +
       '<span class="muted">音の種類やメールの宛先などは、設定タブの「知らせ方」のものを使います。</span></div></div>' +
       '<label>基準画像</label><div class="row"><span class="muted" id="cBaseInfo">' + (cam.baselineFile ? '登録済み(' + U.fmtDateTime(cam.baselineAt) + ')' : '未登録') + '</span><button id="cBase"' + (isNew ? ' disabled title="先に保存してください"' : '') + '>いまの写真を基準にする</button></div>' +
-      '<label>見張る範囲</label><div><div class="muted" style="margin-bottom:6px">写真の上をなぞって囲みます。「指定範囲の変化」で使います。</div><div id="regionArea"><button id="cRegionLoad">いまの写真を出す</button></div>' +
+      '<label>変化を見る範囲</label><div><div class="muted" style="margin-bottom:6px">写真の上をなぞって1か所を囲みます。「指定範囲の変化」で使います。点灯・消灯を見る「監視範囲」とは別のものです。</div><div id="regionArea"><button id="cRegionLoad">いまの写真を出す</button></div>' +
       '<div class="row" style="margin-top:6px"><span class="muted" id="cRegionInfo">' + (a.region.rect ? '範囲あり' : '範囲なし') + '</span><button id="cRegionClear">範囲を消す</button></div></div>' +
-      '<label>LED検査枠</label><div><div class="muted" style="margin-bottom:6px">写真の上をドラッグすると枠が1つ増えます。枠の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。</div>' +
-      '<div id="ledArea"><button id="cLedLoad">いまの写真を出す</button></div><div id="ledTable" style="margin-top:6px"></div></div>' +
+      '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>大きな画面で写真を拡大しながら、数画素の大きさまで描けます。</div>' +
+      '<div class="row"><button class="primary" id="cLedEdit">拡大画面で監視範囲を描く</button></div><div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
       '</div>' +
       '<div class="acts">' + (isNew ? '' : '<button class="danger" id="cDel">削除</button><span class="grow"></span>') + '<button id="cCancel">やめる</button><button class="primary" id="cSave">' + (isNew ? '追加する' : '保存する') + '</button></div>', true);
 
@@ -793,15 +793,15 @@
       cam.alerts.region.rect = rect;
       cam.notify = { mode: $('#cNotify', m).value, ways: {} };
       $$('[data-cn]', m).forEach((el) => { cam.notify.ways[el.dataset.cn] = el.checked; });
-      cam.leds = leds.map((l) => Object.assign({}, l, { name: (l.name || '').trim() || 'LED' }));
+      cam.leds = leds.map((l) => Object.assign({}, l, { name: (l.name || '').trim() || '監視範囲' }));
       return cam;
     };
 
-    /* ---- LED検査枠 ---- */
+    /* ---- 監視範囲 ---- */
     let leds = (cam.leds || []).map((l) => Object.assign({}, l, { rect: Object.assign({}, l.rect) }));
     let ledFile = null;
     let ledMeas = {};
-    let ledCanvas = null;
+    let ledUrl = null, ledName = '';
     const remeasure = async () => {
       ledMeas = {};
       if (!ledFile || !leds.length) return;
@@ -813,73 +813,28 @@
     };
     const renderLedTable = () => {
       const box = $('#ledTable', m);
-      if (!leds.length) { box.innerHTML = '<div class="muted">まだ枠がありません</div>'; return; }
+      if (!leds.length) { box.innerHTML = '<div class="muted">まだ監視範囲がありません。「拡大画面で監視範囲を描く」で描きます。</div>'; return; }
       box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th></th></tr></thead><tbody>' +
         leds.map((l, i) => {
           const n = ledNow(l);
-          return '<tr><td><input type="text" data-led-name="' + i + '" value="' + esc(l.name) + '" maxlength="40" style="width:110px" aria-label="枠の名前"></td>' +
+          return '<tr><td><input type="text" data-led-name="' + i + '" value="' + esc(l.name) + '" maxlength="40" style="width:110px" aria-label="監視範囲の名前"></td>' +
             '<td>' + (n.v == null ? '<span class="muted">写真を出すと出ます</span>' : n.v) + '</td>' +
             '<td><input type="number" data-led-th="' + i + '" value="' + l.threshold + '" min="0" max="255" step="1" style="width:76px" aria-label="しきい値(0〜255)"></td>' +
             '<td>' + ledChip(n.on) + '</td><td><button data-led-del="' + i + '">削除</button></td></tr>';
         }).join('') + '</tbody></table>';
     };
-    const drawLeds = (drag) => {
-      const cv = ledCanvas;
-      if (!cv) return;
-      const ctx = cv.getContext('2d');
-      ctx.clearRect(0, 0, cv.width, cv.height);
-      ctx.setLineDash([]);
-      ctx.lineWidth = 2;
-      ctx.font = 'bold 12px sans-serif';
-      leds.forEach((l) => {
-        const n = ledNow(l);
-        const col = n.on == null ? '#f5a524' : n.on ? '#30a46c' : '#8b95a7';
-        const x = l.rect.x * cv.width, y = l.rect.y * cv.height, w = l.rect.w * cv.width, h = l.rect.h * cv.height;
-        ctx.strokeStyle = col;
-        ctx.strokeRect(x, y, w, h);
-        const label = l.name + (n.v != null ? ' ' + n.v : '');
-        const tw = ctx.measureText ? ctx.measureText(label).width : label.length * 7;
-        const ty = y > 18 ? y - 17 : y + h + 1;
-        ctx.fillStyle = 'rgba(15,22,38,0.85)';
-        ctx.fillRect(x, ty, tw + 8, 16);
-        ctx.fillStyle = col;
-        ctx.fillText(label, x + 4, ty + 12);
-      });
-      if (drag) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.setLineDash([5, 3]);
-        ctx.strokeRect(drag.x * cv.width, drag.y * cv.height, drag.w * cv.width, drag.h * cv.height);
-      }
-    };
-    const setupLedCanvas = (cv, img) => {
-      cv.width = img.clientWidth || img.naturalWidth || 640;
-      cv.height = img.clientHeight || img.naturalHeight || 480;
-      ledCanvas = cv;
-      drawLeds();
-      let start = null;
-      const pos = (e) => {
-        const b = cv.getBoundingClientRect();
-        const bw = b.width || cv.width, bh = b.height || cv.height;
-        return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / bw)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / bh)) };
-      };
-      const toRect = (p, q) => ({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) });
-      cv.onpointerdown = (e) => { start = pos(e); if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (er) { /* なくてよい */ } } };
-      cv.onpointermove = (e) => { if (start) drawLeds(toRect(start, pos(e))); };
-      cv.onpointerup = async (e) => {
-        if (!start) return;
-        const r = toRect(start, pos(e));
-        start = null;
-        if (r.w * cv.width < 3 || r.h * cv.height < 3) { drawLeds(); return; }
-        leds.push(S.newLed(leds, r));
-        await remeasure();
-        renderLedTable();
-        drawLeds();
-      };
+    /* 写真の上に監視範囲を重ねた小さな見本 */
+    const renderLedPrev = () => {
+      const box = $('#ledPrev', m);
+      if (!ledUrl) { box.innerHTML = ''; return; }
+      box.innerHTML = '<div class="fe-prev"><img src="' + ledUrl + '" alt=""></div><div class="muted" style="margin-top:4px">' + esc(ledName) + ' で測っています。</div>';
+      const pv = $('.fe-prev', box);
+      attachOverlay(pv, $('img', pv), null, leds.map((l) => { const n = ledNow(l); return { id: l.id, name: l.name, rect: l.rect, v: n.v, on: n.on }; }), null);
     };
     renderLedTable();
     m.addEventListener('input', (e) => {
       const el = e.target;
-      if (el.dataset.ledName != null) { leds[+el.dataset.ledName].name = el.value; drawLeds(); }
+      if (el.dataset.ledName != null) { leds[+el.dataset.ledName].name = el.value; }
     });
     m.addEventListener('change', (e) => {
       const el = e.target;
@@ -887,15 +842,16 @@
         const l = leds[+el.dataset.ledTh];
         l.threshold = U.clampNum(el.value, 0, 255, l.threshold);
         renderLedTable();
-        drawLeds();
+        renderLedPrev();
       }
     });
+    m.addEventListener('change', (e) => { if (e.target.dataset.ledName != null) renderLedPrev(); });
     m.addEventListener('click', (e) => {
       const el = e.target.closest ? e.target.closest('[data-led-del]') : null;
       if (!el) return;
       leds.splice(+el.dataset.ledDel, 1);
       renderLedTable();
-      drawLeds();
+      renderLedPrev();
     });
 
     $('#cCancel', m).onclick = closeModal;
@@ -954,17 +910,426 @@
       const img = $('#regionArea img', m);
       img.onload = () => setupRegion($('#regionArea canvas', m), img, rect, (r) => { rect = r; $('#cRegionInfo', m).textContent = r ? '範囲あり' : '範囲なし'; });
     };
-    $('#cLedLoad', m).onclick = async () => {
+    $('#cLedEdit', m).onclick = async () => {
       let f = null;
       try { f = await CM.pickFromFolder(collect()); } catch (e) { f = null; }
       if (!f) { tell('写真を読めませんでした。フォルダ名を確かめてください。'); return; }
       ledFile = f.file;
-      const url = URL.createObjectURL(f.file);
-      $('#ledArea', m).innerHTML = '<div class="region-wrap led-wrap"><img src="' + url + '" alt=""><canvas></canvas></div>' +
-        '<div class="muted" style="margin-top:4px">' + esc(f.name) + ' で測っています。</div>';
-      const img = $('#ledArea img', m);
-      img.onload = async () => { setupLedCanvas($('#ledArea canvas', m), img); await remeasure(); renderLedTable(); drawLeds(); };
+      ledUrl = URL.createObjectURL(f.file);
+      ledName = f.name;
+      const res = await frameEditor({ kind: 'led', title: '監視範囲を描く(' + cam.name + ')', url: ledUrl, name: f.name, frames: leds, makeNew: (list, r) => S.newLed(list, r) });
+      if (res) leds = res;
+      await remeasure();
+      renderLedTable();
+      renderLedPrev();
     };
+  }
+
+  /* ---------- 範囲・枠を描く大きな画面 ----------
+   * 写真を元の画素のまま拡大・縮小しながら、枠を描く・動かす・大きさを変える。
+   * opts: { kind: 'area' | 'led', title, url, name, frames: [{id, name, rect, threshold?}], makeNew(frames, rect) }
+   * 決定なら枠の一覧、やめるなら null を返す。 */
+  function frameEditor(opts) {
+    return new Promise((resolve) => {
+      const isLed = opts.kind === 'led';
+      const word = isLed ? '監視範囲' : '範囲';
+      let frames = opts.frames.map((f) => JSON.parse(JSON.stringify(f)));
+      let changed = false;
+      const root = document.createElement('div');
+      root.className = 'fe-root';
+      root.innerHTML = '<div class="fe" role="dialog" aria-modal="true" aria-label="' + esc(opts.title) + '">' +
+        '<div class="fe-head"><h2>' + esc(opts.title) + '</h2><span class="muted fe-file">' + esc(opts.name || '') + '</span><span class="grow"></span>' +
+        '<div class="seg"><button data-fe-tool="draw" class="on" title="空いた所をドラッグすると' + word + 'が増えます">' + word + 'を描く</button><button data-fe-tool="pan" title="ドラッグで写真を動かします">手のひら</button></div>' +
+        '<div class="fe-zoombox"><button data-fe="out" title="縮小(−キー)">−</button><span class="fe-zoom">100%</span><button data-fe="in" title="拡大(+キー)">+</button></div>' +
+        '<button data-fe="fit" title="写真全体を出す(0キー)">全体</button><button data-fe="one" title="写真の1画素を画面の1画素で出す(1キー)">等倍</button><button data-fe="sel" title="選んだ' + word + 'を大きく出す(Fキー)">選んだ' + word + 'へ</button></div>' +
+        '<div class="fe-body"><div class="fe-stage"><canvas tabindex="0" aria-label="写真"></canvas></div>' +
+        '<div class="fe-side"><div class="fe-list"></div>' +
+        '<div class="fe-help"><b>使い方</b><br>空いた所をドラッグ: ' + word + 'を増やす<br>' + word + 'をドラッグ: 動かす<br>角の四角をドラッグ: 大きさを変える<br>' +
+        'マウスのホイール: 拡大・縮小<br>スペースを押しながらドラッグ、右ドラッグ: 写真を動かす<br>' +
+        '矢印キー: 選んだ' + word + 'を1画素ずつ動かす(Shiftで10画素)<br>Ctrl+矢印キー: 大きさを1画素ずつ変える<br>Delete: 選んだ' + word + 'を消す<br>' +
+        '大きく拡大すると、写真の1画素ずつに線が出ます。' + word + 'の端は画素の境目にそろいます。</div></div></div>' +
+        '<div class="fe-foot"><span class="fe-info"></span><span class="grow"></span><button data-fe="cancel">やめる</button><button class="primary" data-fe="ok">決定</button></div></div>';
+      document.body.appendChild(root);
+      const cv = $('canvas', root);
+      const stage = $('.fe-stage', root);
+      const ctx = cv.getContext('2d');
+      const img = new Image();
+      let W = 640, H = 480, ready = false;
+      let scale = 1, ox = 0, oy = 0, D = 1;
+      let tool = 'draw', sel = frames.length ? frames.length - 1 : -1, drag = null, spaceDown = false, cursor = null;
+      let pixCv = null, pixCtx = null;
+      const ledCache = {};
+
+      /* 写真の画素で表した枠(端は画素の境目) */
+      const pxOf = (f) => {
+        const x = Math.min(W - 1, Math.max(0, Math.round(f.rect.x * W)));
+        const y = Math.min(H - 1, Math.max(0, Math.round(f.rect.y * H)));
+        return { x: x, y: y, w: Math.max(1, Math.min(W - x, Math.round(f.rect.w * W))), h: Math.max(1, Math.min(H - y, Math.round(f.rect.h * H))) };
+      };
+      const setPx = (f, p) => {
+        const x = Math.min(W - 1, Math.max(0, Math.round(p.x))), y = Math.min(H - 1, Math.max(0, Math.round(p.y)));
+        const w = Math.max(1, Math.min(W - x, Math.round(p.w))), h = Math.max(1, Math.min(H - y, Math.round(p.h)));
+        f.rect = { x: x / W, y: y / H, w: w / W, h: h / H };
+        changed = true;
+      };
+      /* 枠の中の明るさ(0〜255の平均)。監視のときと同じ計算 */
+      const brightness = (p) => {
+        if (!pixCtx) return null;
+        const key = p.x + ',' + p.y + ',' + p.w + ',' + p.h;
+        if (ledCache[key] !== undefined) return ledCache[key];
+        let v = null;
+        try {
+          const d = pixCtx.getImageData(p.x, p.y, p.w, p.h).data;
+          let sum = 0;
+          for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+          v = Math.round(sum / (p.w * p.h));
+        } catch (e) { v = null; }
+        ledCache[key] = v;
+        return v;
+      };
+
+      const sizeCanvas = () => {
+        D = window.devicePixelRatio || 1;
+        const cw = stage.clientWidth || 800, ch = stage.clientHeight || 500;
+        cv.width = Math.round(cw * D);
+        cv.height = Math.round(ch * D);
+      };
+      const fitScale = () => Math.min(cv.width / W, cv.height / H) * 0.96;
+      const center = (s) => { scale = s; ox = (cv.width - W * s) / 2; oy = (cv.height - H * s) / 2; };
+      const zoomAt = (p, s) => {
+        s = Math.min(64 * D, Math.max(Math.min(fitScale(), 1) / 4, s));
+        const ix = (p.x - ox) / scale, iy = (p.y - oy) / scale;
+        scale = s;
+        ox = p.x - ix * s;
+        oy = p.y - iy * s;
+        draw();
+      };
+      const mid = () => ({ x: cv.width / 2, y: cv.height / 2 });
+      const showFrame = (i) => {
+        if (i < 0 || !frames[i]) return;
+        const p = pxOf(frames[i]);
+        const s = Math.min(64 * D, Math.max(fitScale(), Math.min(cv.width / (p.w * 4), cv.height / (p.h * 4))));
+        scale = s;
+        ox = cv.width / 2 - (p.x + p.w / 2) * s;
+        oy = cv.height / 2 - (p.y + p.h / 2) * s;
+        draw();
+      };
+
+      const cpos = (e) => {
+        const b = cv.getBoundingClientRect();
+        const bw = b.width || cv.width / D, bh = b.height || cv.height / D;
+        return { x: (e.clientX - b.left) * (cv.width / bw), y: (e.clientY - b.top) * (cv.height / bh) };
+      };
+      const toImg = (p) => ({ x: (p.x - ox) / scale, y: (p.y - oy) / scale });
+      const scr = (p) => ({ x: ox + p.x * scale, y: oy + p.y * scale, w: p.w * scale, h: p.h * scale });
+      const HANDLES = ['nw', 'ne', 'sw', 'se'];
+      const handlePos = (s, k) => ({ x: k[1] === 'w' ? s.x : s.x + s.w, y: k[0] === 'n' ? s.y : s.y + s.h });
+      const hitHandle = (i, p) => {
+        if (i < 0 || !frames[i]) return null;
+        const s = scr(pxOf(frames[i]));
+        const r = 7 * D;
+        return HANDLES.find((k) => { const h = handlePos(s, k); return Math.abs(p.x - h.x) <= r && Math.abs(p.y - h.y) <= r; }) || null;
+      };
+      const hitFrame = (p) => {
+        const q = toImg(p), tol = 3 * D / scale;
+        let best = -1, area = Infinity;
+        frames.forEach((f, i) => {
+          const r = pxOf(f);
+          if (q.x >= r.x - tol && q.x <= r.x + r.w + tol && q.y >= r.y - tol && q.y <= r.y + r.h + tol && r.w * r.h < area) { best = i; area = r.w * r.h; }
+        });
+        return best;
+      };
+
+      let pending = false;
+      const raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(f, 16);
+      function draw() {
+        if (pending) return;
+        pending = true;
+        raf(() => { pending = false; paint(); });
+      }
+      function paint() {
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#070d18';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        if (ready) {
+          ctx.imageSmoothingEnabled = scale < 2;
+          ctx.drawImage(img, ox, oy, W * scale, H * scale);
+        }
+        // 大きく拡大したときは、写真の1画素ずつの境目に線を引く
+        if (scale >= 10 * D) {
+          const x0 = Math.max(0, Math.floor(-ox / scale)), x1 = Math.min(W, Math.ceil((cv.width - ox) / scale));
+          const y0 = Math.max(0, Math.floor(-oy / scale)), y1 = Math.min(H, Math.ceil((cv.height - oy) / scale));
+          ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let x = x0; x <= x1; x++) { const sx = Math.round(ox + x * scale) + 0.5; ctx.moveTo(sx, oy + y0 * scale); ctx.lineTo(sx, oy + y1 * scale); }
+          for (let y = y0; y <= y1; y++) { const sy = Math.round(oy + y * scale) + 0.5; ctx.moveTo(ox + x0 * scale, sy); ctx.lineTo(ox + x1 * scale, sy); }
+          ctx.stroke();
+        }
+        ctx.font = 'bold ' + Math.round(12 * D) + 'px sans-serif';
+        frames.forEach((f, i) => {
+          const p = pxOf(f), s = scr(p);
+          let col = '#f5a524';
+          let label = f.name;
+          if (isLed) {
+            const v = brightness(p);
+            col = v == null ? '#f5a524' : v > f.threshold ? '#30a46c' : '#8b95a7';
+            if (v != null) label += ' ' + v;
+          }
+          if (i === sel) label += '  ' + p.w + '×' + p.h;
+          ctx.lineWidth = (i === sel ? 3 : 2) * D;
+          ctx.strokeStyle = i === sel ? '#ffffff' : col;
+          if (!isLed) ctx.setLineDash(i === sel ? [] : [6 * D, 4 * D]);
+          ctx.strokeRect(s.x, s.y, s.w, s.h);
+          ctx.setLineDash([]);
+          if (i === sel) {
+            ctx.lineWidth = 1 * D;
+            ctx.strokeStyle = col;
+            ctx.strokeRect(s.x - 2 * D, s.y - 2 * D, s.w + 4 * D, s.h + 4 * D);
+          }
+          const tw = (ctx.measureText ? ctx.measureText(label).width : label.length * 7) + 8 * D;
+          const th = 17 * D;
+          const ty = s.y > th + 2 * D ? s.y - th - 2 * D : s.y + s.h + 2 * D;
+          ctx.fillStyle = 'rgba(8,14,26,0.85)';
+          ctx.fillRect(s.x, ty, tw, th);
+          ctx.fillStyle = i === sel ? '#ffffff' : col;
+          ctx.fillText(label, s.x + 4 * D, ty + 13 * D);
+          if (i === sel) {
+            HANDLES.forEach((k) => {
+              const h = handlePos(s, k), r = 5 * D;
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(h.x - r, h.y - r, r * 2, r * 2);
+              ctx.strokeStyle = '#0b1424';
+              ctx.lineWidth = 1 * D;
+              ctx.strokeRect(h.x - r, h.y - r, r * 2, r * 2);
+            });
+          }
+        });
+        if (drag && drag.mode === 'draw' && drag.cur) {
+          const s = scr(drag.cur);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2 * D;
+          ctx.setLineDash([5 * D, 3 * D]);
+          ctx.strokeRect(s.x, s.y, s.w, s.h);
+          ctx.setLineDash([]);
+        }
+        $('.fe-zoom', root).textContent = Math.round(scale / D * 100) + '%';
+        info();
+      }
+
+      function info() {
+        const parts = [];
+        if (cursor) {
+          const q = toImg(cursor);
+          const x = Math.floor(q.x), y = Math.floor(q.y);
+          if (x >= 0 && y >= 0 && x < W && y < H) {
+            const v = brightness({ x: x, y: y, w: 1, h: 1 });
+            parts.push('カーソル: x ' + x + ', y ' + y + (v != null ? '(明るさ ' + v + ')' : ''));
+          }
+        }
+        if (sel >= 0 && frames[sel]) {
+          const p = pxOf(frames[sel]);
+          parts.push('「' + frames[sel].name + '」 左上 x ' + p.x + ', y ' + p.y + '/ 幅 ' + p.w + ' × 高さ ' + p.h + ' 画素');
+        }
+        parts.push('写真 ' + W + ' × ' + H + ' 画素');
+        $('.fe-info', root).textContent = parts.join('   ');
+      }
+
+      function renderList() {
+        const box = $('.fe-list', root);
+        if (!frames.length) { box.innerHTML = '<div class="muted">まだ' + word + 'がありません。写真の上をドラッグしてください。</div>'; return; }
+        box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th><th>位置と大きさ(画素)</th>' + (isLed ? '<th>明るさ</th><th>しきい値</th>' : '') + '<th></th></tr></thead><tbody>' +
+          frames.map((f, i) => {
+            const p = pxOf(f);
+            let led = '';
+            if (isLed) {
+              const v = brightness(p);
+              led = '<td>' + (v == null ? '-' : v) + ' ' + ledChip(v == null ? null : v > f.threshold) + '</td>' +
+                '<td><input type="number" data-fe-th="' + i + '" value="' + f.threshold + '" min="0" max="255" step="1" style="width:64px" aria-label="しきい値(0〜255)"></td>';
+            }
+            return '<tr data-fe-row="' + i + '"' + (i === sel ? ' class="sel"' : '') + '><td><input type="text" data-fe-name="' + i + '" value="' + esc(f.name) + '" maxlength="40" style="width:96px" aria-label="名前"></td>' +
+              '<td class="mono">' + p.x + ', ' + p.y + ' / ' + p.w + '×' + p.h + '</td>' + led +
+              '<td><button data-fe-del="' + i + '" title="この' + word + 'を消す">削除</button></td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+
+      const refresh = () => { renderList(); draw(); };
+
+      cv.onpointerdown = (e) => {
+        const p = cpos(e);
+        cv.focus && cv.focus();
+        if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (er) { /* なくてよい */ } }
+        if (tool === 'pan' || spaceDown || e.button === 1 || e.button === 2) { drag = { mode: 'pan', p: p, ox: ox, oy: oy }; return; }
+        const h = hitHandle(sel, p);
+        if (h) { drag = { mode: 'resize', h: h, start: pxOf(frames[sel]) }; return; }
+        const i = hitFrame(p);
+        if (i >= 0) { sel = i; drag = { mode: 'move', q: toImg(p), start: pxOf(frames[i]) }; refresh(); return; }
+        const q = toImg(p);
+        drag = { mode: 'draw', a: { x: Math.min(W, Math.max(0, q.x)), y: Math.min(H, Math.max(0, q.y)) }, p0: p, cur: null };
+      };
+      cv.onpointermove = (e) => {
+        const p = cpos(e);
+        cursor = p;
+        if (!drag) {
+          cv.style.cursor = tool === 'pan' || spaceDown ? 'grab' : hitHandle(sel, p) ? 'nwse-resize' : hitFrame(p) >= 0 ? 'move' : 'crosshair';
+          info();
+          return;
+        }
+        if (drag.mode === 'pan') { ox = drag.ox + (p.x - drag.p.x); oy = drag.oy + (p.y - drag.p.y); draw(); return; }
+        const q = toImg(p);
+        if (drag.mode === 'move') {
+          const s = drag.start;
+          setPx(frames[sel], { x: Math.min(W - s.w, Math.max(0, s.x + Math.round(q.x - drag.q.x))), y: Math.min(H - s.h, Math.max(0, s.y + Math.round(q.y - drag.q.y))), w: s.w, h: s.h });
+          draw();
+          return;
+        }
+        if (drag.mode === 'resize') {
+          const s = drag.start;
+          let l = s.x, t = s.y, r = s.x + s.w, b = s.y + s.h;
+          const qx = Math.min(W, Math.max(0, Math.round(q.x))), qy = Math.min(H, Math.max(0, Math.round(q.y)));
+          if (drag.h[1] === 'w') l = Math.min(qx, r - 1); else r = Math.max(qx, l + 1);
+          if (drag.h[0] === 'n') t = Math.min(qy, b - 1); else b = Math.max(qy, t + 1);
+          setPx(frames[sel], { x: l, y: t, w: r - l, h: b - t });
+          draw();
+          return;
+        }
+        if (drag.mode === 'draw') {
+          const bx = Math.min(W, Math.max(0, q.x)), by = Math.min(H, Math.max(0, q.y));
+          const x0 = Math.floor(Math.min(drag.a.x, bx)), y0 = Math.floor(Math.min(drag.a.y, by));
+          const x1 = Math.max(x0 + 1, Math.ceil(Math.max(drag.a.x, bx))), y1 = Math.max(y0 + 1, Math.ceil(Math.max(drag.a.y, by)));
+          drag.cur = { x: x0, y: y0, w: Math.min(W, x1) - x0, h: Math.min(H, y1) - y0 };
+          draw();
+        }
+      };
+      cv.onpointerup = (e) => {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        if (d.mode === 'draw') {
+          const p = cpos(e);
+          const moved = Math.abs(p.x - d.p0.x) + Math.abs(p.y - d.p0.y);
+          if (!d.cur || moved < 4 * D) { sel = -1; refresh(); return; }
+          const c = d.cur;
+          frames.push(opts.makeNew(frames, { x: c.x / W, y: c.y / H, w: c.w / W, h: c.h / H }));
+          sel = frames.length - 1;
+          changed = true;
+        }
+        refresh();
+      };
+      cv.onpointercancel = () => { drag = null; draw(); };
+      cv.onpointerleave = () => { cursor = null; info(); };
+      cv.oncontextmenu = (e) => e.preventDefault();
+      cv.onwheel = (e) => {
+        e.preventDefault();
+        zoomAt(cpos(e), scale * (e.deltaY < 0 ? 1.25 : 0.8));
+      };
+
+      const typing = (e) => e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT');
+      const key = (e) => {
+        if (e.key === 'Escape') {
+          // 下のカメラ編集画面まで閉じないようにする
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (drag) { drag = null; draw(); } else { sel = -1; refresh(); }
+          return;
+        }
+        if (typing(e)) return;
+        if (e.key === ' ') { spaceDown = true; cv.style.cursor = 'grab'; e.preventDefault(); return; }
+        const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        if (arrows[e.key] && sel >= 0) {
+          e.preventDefault();
+          const st = e.shiftKey ? 10 : 1, a = arrows[e.key], p = pxOf(frames[sel]);
+          if (e.ctrlKey || e.metaKey || e.altKey) setPx(frames[sel], { x: p.x, y: p.y, w: Math.max(1, p.w + a[0] * st), h: Math.max(1, p.h + a[1] * st) });
+          else setPx(frames[sel], { x: Math.min(W - p.w, Math.max(0, p.x + a[0] * st)), y: Math.min(H - p.h, Math.max(0, p.y + a[1] * st)), w: p.w, h: p.h });
+          refresh();
+          return;
+        }
+        if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); frames.splice(sel, 1); sel = Math.min(sel, frames.length - 1); changed = true; refresh(); return; }
+        if (e.key === '+' || e.key === '=' || e.key === ';') { zoomAt(cursor || mid(), scale * 1.25); return; }
+        if (e.key === '-') { zoomAt(cursor || mid(), scale * 0.8); return; }
+        if (e.key === '0') { center(fitScale()); draw(); return; }
+        if (e.key === '1') { zoomAt(mid(), D); return; }
+        if (e.key === 'f' || e.key === 'F') { showFrame(sel); }
+      };
+      const keyUp = (e) => { if (e.key === ' ') { spaceDown = false; cv.style.cursor = tool === 'pan' ? 'grab' : 'crosshair'; } };
+      document.addEventListener('keydown', key, true);
+      document.addEventListener('keyup', keyUp, true);
+      const onResize = () => { const c = { x: (cv.width / 2 - ox) / scale, y: (cv.height / 2 - oy) / scale }; sizeCanvas(); ox = cv.width / 2 - c.x * scale; oy = cv.height / 2 - c.y * scale; draw(); };
+      window.addEventListener('resize', onResize);
+
+      const close = (result) => {
+        document.removeEventListener('keydown', key, true);
+        document.removeEventListener('keyup', keyUp, true);
+        window.removeEventListener('resize', onResize);
+        root.remove();
+        resolve(result);
+      };
+
+      root.addEventListener('click', async (e) => {
+        const t = e.target.closest ? e.target.closest('button, tr[data-fe-row]') : null;
+        if (!t) return;
+        if (t.dataset.feTool) {
+          tool = t.dataset.feTool;
+          $$('[data-fe-tool]', root).forEach((b) => b.classList.toggle('on', b.dataset.feTool === tool));
+          cv.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
+          return;
+        }
+        if (t.dataset.feDel != null) { frames.splice(+t.dataset.feDel, 1); sel = Math.min(sel, frames.length - 1); changed = true; refresh(); return; }
+        if (t.dataset.feRow != null) {
+          if (e.target.tagName === 'INPUT') { sel = +t.dataset.feRow; draw(); return; }
+          sel = +t.dataset.feRow;
+          renderList();
+          showFrame(sel);
+          return;
+        }
+        const act = t.dataset.fe;
+        if (act === 'in') zoomAt(mid(), scale * 1.25);
+        else if (act === 'out') zoomAt(mid(), scale * 0.8);
+        else if (act === 'fit') { center(fitScale()); draw(); }
+        else if (act === 'one') zoomAt(mid(), D);
+        else if (act === 'sel') { if (sel >= 0) showFrame(sel); else toast('先に' + word + 'を選んでください', 'info'); }
+        else if (act === 'ok') close(frames.map((f) => Object.assign(f, { name: (f.name || '').trim() || word })));
+        else if (act === 'cancel') {
+          if (changed && !(await ask('描いた' + word + 'を捨てて閉じますか。', '捨てて閉じる', { danger: true }))) return;
+          close(null);
+        }
+      });
+      root.addEventListener('input', (e) => {
+        const el = e.target;
+        if (el.dataset.feName != null) { frames[+el.dataset.feName].name = el.value; changed = true; draw(); }
+      });
+      root.addEventListener('change', (e) => {
+        const el = e.target;
+        if (el.dataset.feTh != null) {
+          const f = frames[+el.dataset.feTh];
+          f.threshold = U.clampNum(el.value, 0, 255, f.threshold);
+          changed = true;
+          refresh();
+        }
+      });
+
+      const start = () => {
+        sizeCanvas();
+        center(fitScale());
+        refresh();
+      };
+      img.onload = () => {
+        W = img.naturalWidth || W;
+        H = img.naturalHeight || H;
+        ready = true;
+        try {
+          pixCv = Object.assign(document.createElement('canvas'), { width: W, height: H });
+          pixCtx = pixCv.getContext('2d', { willReadFrequently: true });
+          pixCtx.drawImage(img, 0, 0, W, H);
+        } catch (e) { pixCtx = null; }
+        Object.keys(ledCache).forEach((k) => delete ledCache[k]);
+        start();
+        if (sel >= 0 && frames.length === 1) showFrame(sel);
+      };
+      img.src = opts.url;
+      start();
+      root.feDebug = { get scale() { return scale / D; }, get sel() { return sel; }, get size() { return [W, H]; }, frames: () => frames, paint: paint };
+    });
   }
 
   function setupRegion(cv, img, rect, onChange) {

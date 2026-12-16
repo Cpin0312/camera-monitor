@@ -263,26 +263,84 @@ async function ledRun() {
   // カメラの編集: 枠を描く
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
-  check($(w, 'input[data-al="led"]') && $(w, 'input[data-al="led"]').checked, '「LEDの変化」のアラートが選べる');
+  check($(w, 'input[data-al="led"]') && $(w, 'input[data-al="led"]').checked, '「監視範囲の点灯・消灯」のアラートが選べる');
   check($$(w, '#ledTable tbody tr').length === 3, '編集画面に枠が3つ並ぶ');
-  click(w, $(w, '#cLedLoad'), 'いまの写真を出す'); await sleep(500);
-  const img = $(w, '#ledArea img');
-  if (img) img.dispatchEvent(new w.Event('load')); await sleep(400);
-  check(!/写真を出すと出ます/.test(text(w, '#ledTable')), 'いまの明るさが出る');
-  const cv = $(w, '#ledArea canvas');
-  if (cv) {
-    cv.onpointerdown({ clientX: 50, clientY: 50, pointerId: 1 });
-    cv.onpointermove({ clientX: 80, clientY: 70 });
-    await cv.onpointerup({ clientX: 90, clientY: 80 });
+  check(!/LED検査枠/.test(text(w, '.modal')) && /監視範囲/.test(text(w, '.modal')), '編集画面の言葉は「監視範囲」');
+  click(w, $(w, '#cLedEdit'), '拡大画面で監視範囲を描く'); await sleep(500);
+  const fe = $(w, '.fe-root');
+  check(!!fe, '監視範囲を描く大きな画面が開く');
+  if (fe) {
+    const dbg = fe.feDebug;
+    check($$(w, '.fe-tbl tbody tr').length === 3, '大きな画面に監視範囲が3つ並ぶ');
+    check(/写真 640 × 480 画素/.test(text(w, '.fe-info')), '写真の大きさが画素で出る: ' + text(w, '.fe-info'));
+    const cv = $(w, '.fe-root canvas');
+    click(w, $(w, '[data-fe="fit"]'), '全体'); await sleep(50);
+    const z0 = dbg.scale;
+    click(w, $(w, '[data-fe="in"]'), '拡大'); await sleep(50);
+    check(dbg.scale > z0, '拡大ボタンで大きくなる: ' + z0 + '→' + dbg.scale);
+    cv.onwheel({ deltaY: 100, clientX: 400, clientY: 250, preventDefault() {} });
+    cv.onwheel({ deltaY: 100, clientX: 400, clientY: 250, preventDefault() {} });
+    check(dbg.scale < z0, 'ホイールで縮小できる');
+    for (let i = 0; i < 20; i++) cv.onwheel({ deltaY: -100, clientX: 400, clientY: 250, preventDefault() {} });
+    check(dbg.scale >= 30, 'ホイールで数画素が見えるまで拡大できる: ' + Math.round(dbg.scale * 100) + '%');
+    click(w, $(w, '[data-fe="fit"]'), '全体'); await sleep(50);
+    check(Math.abs(dbg.scale - z0) < 0.001, '「全体」で元に戻る');
+    // 空いた所をドラッグして描く(全体表示で 1画素 = 1、写真の左上は (80, 10))
+    cv.onpointerdown({ clientX: 100, clientY: 30, pointerId: 1, button: 0 });
+    cv.onpointermove({ clientX: 120, clientY: 45 });
+    cv.onpointerup({ clientX: 120, clientY: 45 });
+    await sleep(50);
+    check($$(w, '.fe-tbl tbody tr').length === 4, 'ドラッグで監視範囲が1つ増える');
+    const nf = dbg.frames()[3];
+    check(nf && nf.name === '監視範囲1', '新しい名前は 監視範囲1');
+    check(nf && Math.round(nf.rect.x * 640) === 20 && Math.round(nf.rect.w * 640) === 20 && Math.round(nf.rect.h * 480) === 15, '画素の境目にそろう(20, 20, 20×15)');
+    check(/幅 20 × 高さ 15/.test(text(w, '.fe-info')), '選んだ範囲の位置と大きさが画素で出る');
+    const key = (k, o) => w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true }, o || {})));
+    key('ArrowRight'); key('ArrowRight', { shiftKey: true });
+    check(Math.round(dbg.frames()[3].rect.x * 640) === 31, '矢印キーで1画素ずつ、Shiftで10画素動く');
+    key('ArrowDown', { ctrlKey: true });
+    check(Math.round(dbg.frames()[3].rect.h * 480) === 16, 'Ctrl+矢印で大きさが変わる');
+    // 枠をドラッグして動かす
+    cv.onpointerdown({ clientX: 80 + 35, clientY: 10 + 28, pointerId: 1, button: 0 });
+    cv.onpointermove({ clientX: 80 + 40, clientY: 10 + 30 });
+    cv.onpointerup({ clientX: 80 + 40, clientY: 10 + 30 });
+    check(Math.round(dbg.frames()[3].rect.x * 640) === 36 && Math.round(dbg.frames()[3].rect.y * 480) === 22, '範囲をドラッグで動かせる');
+    // 角の四角で大きさを変える(右下の角は 36+20, 22+16)
+    cv.onpointerdown({ clientX: 80 + 56, clientY: 10 + 38, pointerId: 1, button: 0 });
+    cv.onpointermove({ clientX: 80 + 60, clientY: 10 + 40 });
+    cv.onpointerup({ clientX: 80 + 60, clientY: 10 + 40 });
+    check(Math.round(dbg.frames()[3].rect.w * 640) === 24 && Math.round(dbg.frames()[3].rect.h * 480) === 18, '角をドラッグで大きさを変えられる');
+    // Esc では下のカメラ編集画面を閉じない
+    key('Escape');
+    check(!!$(w, '.fe-root') && !!$(w, '#cSave'), 'Escを押しても編集画面は閉じない');
+    // 手のひらで写真を動かす
+    click(w, $(w, '[data-fe-tool="pan"]'), '手のひら');
+    const before = dbg.frames()[3].rect.x;
+    cv.onpointerdown({ clientX: 300, clientY: 200, pointerId: 1, button: 0 });
+    cv.onpointermove({ clientX: 340, clientY: 220 });
+    cv.onpointerup({ clientX: 340, clientY: 220 });
+    check(dbg.frames()[3].rect.x === before && dbg.frames().length === 4, '手のひらでは範囲は変わらない');
+    click(w, $(w, '[data-fe-tool="draw"]'), '描く');
+    dbg.paint();
+    click(w, $(w, '[data-fe="ok"]'), '決定'); await sleep(400);
   }
-  await sleep(300);
-  check($$(w, '#ledTable tbody tr').length === 4, 'ドラッグで枠が1つ増える');
-  check($$(w, '#ledTable [data-led-name]').some((el) => el.value === 'LED1'), '新しい枠の名前は LED1');
+  check(!$(w, '.fe-root'), '決定で大きな画面が閉じる');
+  check($$(w, '#ledTable tbody tr').length === 4, '描いた監視範囲が編集画面に入る');
+  check($$(w, '#ledTable [data-led-name]').some((el) => el.value === '監視範囲1'), '編集画面にも 監視範囲1');
+  check(!/写真を出すと出ます/.test(text(w, '#ledTable')), 'いまの明るさが出る');
+  check($$(w, '#ledPrev .led-box').length === 4, '写真の見本に監視範囲が重なる');
+  // やめると変えない
+  click(w, $(w, '#cLedEdit'), 'もう一度開く'); await sleep(500);
+  click(w, $(w, '[data-fe-del="0"]'), '大きな画面で削除'); await sleep(50);
+  click(w, $(w, '[data-fe="cancel"]'), 'やめる'); await sleep(200);
+  check(/捨てて閉じますか/.test(text(w, '#dialogRoot')), '変えてからやめると確かめる');
+  click(w, $(w, '#dialogRoot [data-r="1"]'), '捨てて閉じる'); await sleep(200);
+  check(!$(w, '.fe-root') && $$(w, '#ledTable tbody tr').length === 4, 'やめると元のまま');
   change(w, $(w, '[data-led-th="0"]'), '250', 'しきい値'); await sleep(100);
   check(/消灯/.test($$(w, '#ledTable tbody tr')[0].textContent), 'しきい値を上げると判定が変わる');
   change(w, $(w, '[data-led-th="0"]'), '80', 'しきい値を戻す'); await sleep(100);
   click(w, $(w, '[data-led-del="3"]'), '削除'); await sleep(100);
-  check($$(w, '#ledTable tbody tr').length === 3, '枠を削除できる');
+  check($$(w, '#ledTable tbody tr').length === 3, '監視範囲を削除できる');
   click(w, $(w, '#cSave'), '保存'); await sleep(400);
   check(w.CM.camera('demo_cam5').leds.length === 3, '保存すると枠が残る');
   // 知らせ方(一括とカメラごと)

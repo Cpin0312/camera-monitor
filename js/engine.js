@@ -353,10 +353,10 @@
   }
   CM.toGray = toGray;
 
-  /* ---------- LEDの検査枠の明るさ ----------
-   * 写真をそのままの大きさ(横は最大1280画素)で描き、枠の中の明るさ(0〜255)の平均を出す。
+  /* ---------- 監視範囲(LEDなど)の明るさ ----------
+   * 写真をそのままの大きさ(横は最大4096画素)で描き、枠の中の明るさ(0〜255)の平均を出す。
    * LEDは写真の中で小さいので、比べるための小さな白黒画像は使わない。 */
-  const LED_MAX_W = 1280;
+  const LED_MAX_W = 4096;
   CM.measureLeds = async function (blob, leds) {
     if (!leds || !leds.length) return [];
     const bmp = await createImageBitmap(blob);
@@ -480,7 +480,7 @@
         const leds = cam.leds || [];
         if (leds.length) {
           let cur = null;
-          try { cur = await CM.measureLeds(picked.file, leds); } catch (e) { console.warn('検査枠を測れません', picked.name, e); }
+          try { cur = await CM.measureLeds(picked.file, leds); } catch (e) { console.warn('監視範囲を測れません', picked.name, e); }
           if (cur) {
             // 比べる相手はひとつ前に取得できた写真。開き直した直後は、その写真を読み直して測る
             if (!r.prevLeds && r.lastFile) {
@@ -510,7 +510,7 @@
       r.last = rec;
 
       for (const type of rec.alertTypes) {
-        // LEDの変化は、変わるたびに知らせる(再通知までの間でまとめない)
+        // 監視範囲の点灯・消灯は、変わるたびに知らせる(再通知までの間でまとめない)
         if (type === 'led') { raised.push(await addAlert(cam, rec, type)); continue; }
         const lastAt = r.lastNotified[type] || 0;
         if (now - lastAt < CM.settings.numbers.renotifyMin * 60000) continue; // 再通知までの間は新しく作らない
@@ -744,7 +744,7 @@
   };
 
   CM.recordsCsv = function (records) {
-    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%', 'LED(明るさ)']];
+    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%', '監視範囲(明るさ)']];
     for (const r of records) {
       const cam = CM.camera(r.cameraId) || {};
       rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), U.fmtDateTime(r.taken), resultName(r.result), r.file || '', r.reason || '',
