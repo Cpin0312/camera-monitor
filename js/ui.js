@@ -137,6 +137,38 @@
     });
   }
   function tell(message) { return ask(message, 'OK', { noCancel: true }); }
+
+  /* 更新・編集・書き出しの前に呼ぶ。このPCの名前がまだなら入れてもらい、入れるまで先へ進めない。
+   * 進めてよいとき true、やめたとき false を返す */
+  function requirePc(what) {
+    if (CM.pc) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const box = $('#dialogRoot');
+      box.innerHTML = '<div class="modal-back top"><div class="modal small" role="alertdialog" aria-modal="true" id="pcAskDlg">' +
+        '<p class="dlg-text"><b>' + esc(what) + '</b>の前に、このPCの名前を設定してください。<br>設定しないと先に進めません。一度設定すると、このPCが覚えて、記録に名前といっしょに付きます。</p>' +
+        '<div class="row"><label>このPCの名前 <input type="text" id="pcAsk" maxlength="40" placeholder="例: 事務所PC-1" style="width:220px"></label></div>' +
+        '<p class="pc-err" id="pcAskErr"></p>' +
+        '<div class="acts"><button data-r="0">やめる</button><button data-r="1" class="primary">設定して進む</button></div></div></div>';
+      const input = box.querySelector('#pcAsk');
+      const done = (v) => { box.innerHTML = ''; document.removeEventListener('keydown', key, true); resolve(v); };
+      const submit = () => {
+        const v = input.value.trim();
+        if (!v) { box.querySelector('#pcAskErr').textContent = 'PCの名前を入れてください。入れないと先に進めません。'; input.focus(); return; }
+        CM.setPc(v);
+        toast('このPCの名前を「' + v + '」にしました', 'info');
+        done(true);
+      };
+      const key = (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+        else if (e.key === 'Enter' && e.target === input) { e.preventDefault(); e.stopPropagation(); submit(); }
+      };
+      document.addEventListener('keydown', key, true);
+      box.querySelector('[data-r="0"]').onclick = () => done(false);
+      box.querySelector('[data-r="1"]').onclick = submit;
+      input.focus();
+    });
+  }
+  ui.requirePc = requirePc;
   const DEL_MSG = (name) => '「' + name + '」を削除しますか。\n撮影記録とアラートの記録は残ります。元のフォルダの写真には触りません。';
 
   document.addEventListener('keydown', (e) => {
@@ -664,9 +696,10 @@
   }
 
   /* 一括更新: いまの絞り込みで一覧に出ているアラートの対応状況をまとめて変える。実行の前に確かめる */
-  function bulkStageModal() {
+  async function bulkStageModal() {
     const list = filteredAlerts();
     if (!list.length) return;
+    if (!(await requirePc('アラートの一括更新'))) return;
     const m = modal(
       '<h2>アラートの一括更新</h2>' +
       '<p class="muted">いまの絞り込みで一覧に出ているアラート <b id="bkAll">' + list.length + '</b> 件の対応状況を、まとめて変えます。すでに選んだ状態のものは変えません。1件ずつのときと同じく、全部の履歴に名前とPC名が残ります。</p>' +
@@ -674,8 +707,7 @@
       '<label>対応状況</label><select id="bkStage">' + CM.settings.stages.map((s) => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('') + '</select>' +
       '<label>対応した人</label><input type="text" id="bkUser" list="bkNames" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:180px">' +
       '<datalist id="bkNames">' + CM.recentNames().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
-      (CM.pc ? '<label>このPC</label><span>' + esc(CM.pc) + '</span>'
-        : '<label>このPCの名前</label><input type="text" id="bkPc" maxlength="40" placeholder="例: 事務所PC-1" style="width:180px">') +
+      '<label>このPC</label><span>' + esc(CM.pc) + '</span>' +
       '<label>メモ</label><textarea id="bkMemo" placeholder="メモ(全部の履歴に同じメモが付きます)"></textarea>' +
       '</div>' +
       '<p id="bkCount" class="muted"></p>' +
@@ -692,15 +724,12 @@
     $('#bkRun', m).onclick = async () => {
       const user = $('#bkUser', m).value.trim();
       if (!user) { await tell('対応した人の名前を入れてください。'); $('#bkUser', m).focus(); return; }
-      const pcBox = $('#bkPc', m);
-      const pc = pcBox ? pcBox.value.trim() : CM.pc;
-      if (!pc) { await tell('このPCの名前を入れてください。一度入れると、次からは自動で付きます。'); pcBox.focus(); return; }
+      const pc = CM.pc;
       const tg = targets();
       if (!tg.length) { await tell('「' + stageName() + '」でないアラートはありません。変えるものはありません。'); return; }
       const ok = await ask(tg.length + ' 件のアラートの対応状況を「' + stageName() + '」にします。\n対応した人: ' + user + '(' + pc + ')\n\nまとめて更新してよいですか。', tg.length + ' 件を更新する');
       if (!ok) return;
       const name = stageName();
-      if (pcBox) CM.setPc(pc);
       CM.setUser(user);
       const n = await CM.setAlertStages(tg.map((a) => a.id), $('#bkStage', m).value, $('#bkMemo', m).value.trim(), { user: user, pc: CM.pc });
       closeModal();
@@ -722,10 +751,8 @@
       '<div class="row" style="margin:10px 0"><label>対応状況 <select id="stageSel">' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (s.id === a.stageId ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
       '<label>対応した人 <input type="text" id="stageUser" list="nameList" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:140px"></label>' +
       '<datalist id="nameList">' + CM.recentNames().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
-      (CM.pc ? '<span class="muted">PC: ' + esc(CM.pc) + '</span>'
-        : '<label>このPCの名前 <input type="text" id="stagePc" maxlength="40" placeholder="例: 事務所PC-1" style="width:140px"></label>') +
+      '<span class="muted">PC: ' + (CM.pc ? esc(CM.pc) : 'まだ設定していません(記録するときに聞きます)') + '</span>' +
       '</div>' +
-      (CM.pc ? '' : '<div class="muted" style="margin:-4px 0 8px">このPCで初めての記録です。PCの名前を一度入れると、次からは自動で付きます(設定タブで変えられます)。</div>') +
       '<textarea id="stageMemo" placeholder="メモ(したこと、気づいたこと)"></textarea>' +
       '<div class="row" style="margin:8px 0 12px"><span class="grow"></span><button class="primary" id="stageSave" data-id="' + a.id + '">記録する</button></div>' +
       '<h3>対応の履歴</h3><div class="hist">' + a.history.slice().reverse().map((h) => '<div>' + U.fmtDateTime(h.at) + ' ' + esc(CM.whoText(h)) + ' ' + stageChip(h.stageId) + ' ' + esc(h.memo || '') + '</div>').join('') + '</div>';
@@ -914,6 +941,7 @@
 
   /* ---------- カメラの追加・編集 ---------- */
   async function cameraModal(camId) {
+    if (!(await requirePc(camId ? 'カメラの編集' : 'カメラの追加'))) return;
     const isNew = !camId;
     const cam = isNew ? S.newCamera(CM.settings) : JSON.parse(JSON.stringify(CM.camera(camId)));
     if (isNew) cam.alerts.change.on = true;
@@ -1702,6 +1730,7 @@
   }
 
   async function deleteCamera(id) {
+    if (!(await requirePc('カメラの削除'))) return;
     const next = JSON.parse(JSON.stringify(CM.settings));
     next.cameras = next.cameras.filter((c) => c.id !== id);
     await CM.applySettings(next);
@@ -1711,6 +1740,7 @@
   }
 
   async function togglePause(id) {
+    if (!(await requirePc('カメラの一時停止・再開'))) return;
     const next = JSON.parse(JSON.stringify(CM.settings));
     const c = next.cameras.find((x) => x.id === id);
     c.enabled = !c.enabled;
@@ -1925,23 +1955,18 @@
       if (btn.id === 'stageSave') {
         const user = $('#stageUser').value.trim();
         if (!user) { await tell('対応した人の名前を入れてください。'); $('#stageUser').focus(); return; }
-        const pcBox = $('#stagePc');
-        if (pcBox) {
-          const pc = pcBox.value.trim();
-          if (!pc) { await tell('このPCの名前を入れてください。一度入れると、次からは自動で付きます。'); pcBox.focus(); return; }
-          CM.setPc(pc);
-        }
+        if (!(await requirePc('対応状況の記録'))) return;
         CM.setUser(user);
         await CM.setAlertStage(btn.dataset.id, $('#stageSel').value, $('#stageMemo').value.trim(), { user: user, pc: CM.pc });
         toast('対応状況を記録しました(' + user + '・' + CM.pc + ')', 'info');
         return;
       }
       if (btn.id === 'alertBulk') { bulkStageModal(); return; }
-      if (btn.id === 'alertCsv') { CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }
+      if (btn.id === 'alertCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }
       // 履歴
       if (btn.dataset.view) { const r = findRecord(btn.dataset.view); if (r) showRecordModal(r); return; }
       if (btn.id === 'histMore') { ui.hist.shown += 120; render(); return; }
-      if (btn.id === 'histCsv') { CM.download('records_' + ui.hist.from + '_' + ui.hist.to + '.csv', CM.recordsCsv(ui.hist.items || [])); return; }
+      if (btn.id === 'histCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('records_' + ui.hist.from + '_' + ui.hist.to + '.csv', CM.recordsCsv(ui.hist.items || [])); return; }
       if (btn.id === 'histCompare') {
         const [a, b] = Array.from(ui.hist.sel).map(findRecord);
         const box = (r) => { const c = CM.camera(r.cameraId); return '<div><div class="muted">' + (c ? c.no + ' ' + esc(c.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</div><div class="detail-img"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file) + '"></div></div></div>'; };
@@ -1951,6 +1976,7 @@
         return;
       }
       if (btn.id === 'histExport') {
+        if (!(await requirePc('写真の書き出し'))) return;
         try {
           const res = await CM.exportImages(Array.from(ui.hist.sel).map(findRecord).filter(Boolean));
           toast(res.ok + '枚を書き出しました' + (res.missing ? '(元の写真がない ' + res.missing + '枚は飛ばしました)' : ''), 'info', { seconds: 6 });
@@ -2025,6 +2051,7 @@
       return;
     }
     if (btn.dataset.act === 'reset-data') {
+      if (!(await requirePc('初期化'))) return;
       const what = { settings: $('#rsSettings').checked, records: $('#rsRecords').checked };
       const names = [what.settings && '設定(カメラ・エリア・アラートの段階など)', what.records && '撮影記録とアラート'].filter(Boolean);
       if (!names.length) { tell('消すものを1つ以上選んでください。'); return; }
@@ -2039,9 +2066,10 @@
       render();
       return;
     }
-    if (btn.dataset.act === 'export-settings') { CM.download('camera-monitor-settings.json', JSON.stringify(CM.settings, null, 2), 'application/json'); return; }
-    if (btn.dataset.act === 'import-settings') { $('#importFile').click(); return; }
+    if (btn.dataset.act === 'export-settings') { if (!(await requirePc('設定の書き出し'))) return; CM.download('camera-monitor-settings.json', JSON.stringify(CM.settings, null, 2), 'application/json'); return; }
+    if (btn.dataset.act === 'import-settings') { if (!(await requirePc('設定の読み込み'))) return; $('#importFile').click(); return; }
     if (btn.id === 'saveSettings') {
+      if (!(await requirePc('設定の保存'))) return;
       if (!d.stages.some((s) => s.done)) { tell('「対応済として扱う」にチェックした段階を1つ以上作ってください。'); return; }
       if (!d.users.length) d.users = ['担当者1'];
       d.cameras = CM.settings.cameras; // カメラはその場で保存しているので、今のものを使う
