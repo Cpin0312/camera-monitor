@@ -329,6 +329,37 @@ async function ledRun() {
   click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(400);
   const row = $$(w, '[data-alertrow]').find((r) => ledAlerts.some((a) => a.id === r.dataset.alertrow));
   click(w, row, 'LEDのアラート'); await sleep(400);
+  {
+    // 一括更新(実行前に確かめる)
+    change(w, $(w, 'select[data-af="type"]'), 'led', '種類で絞る'); await sleep(300);
+    const shown = $$(w, '[data-alertrow]').map((r) => r.dataset.alertrow);
+    check(!!$(w, '#alertBulk') && shown.length > 0, 'アラートタブに「一括更新」ボタンがある');
+    click(w, $(w, '#alertBulk'), '一括更新'); await sleep(200);
+    check(/アラートの一括更新/.test(text(w, '.modal')) && text(w, '#bkAll') === String(shown.length), '一括更新の画面に対象の件数が出る: ' + text(w, '#bkAll'));
+    const last = w.CM.settings.stages[w.CM.settings.stages.length - 1];
+    check($(w, '#bkStage').value === last.id, 'ふだんは最後の段階が選ばれている');
+    const before = shown.filter((id) => w.CM.alerts.find((a) => a.id === id).stageId !== last.id).length;
+    check(new RegExp('変わるのは ' + before + ' 件').test(text(w, '#bkCount')), '変わる件数が出る: ' + text(w, '#bkCount'));
+    $(w, '#bkUser').value = '';
+    click(w, $(w, '#bkRun'), '名前なしで更新'); await sleep(200);
+    check(/対応した人の名前を入れてください/.test(text(w, '#dialogRoot')), '名前がないと先に進まない');
+    click(w, $(w, '#dialogRoot [data-r="1"]'), 'OK'); await sleep(100);
+    $(w, '#bkUser').value = '検証者';
+    if ($(w, '#bkPc')) $(w, '#bkPc').value = '検証PC';
+    click(w, $(w, '#bkRun'), 'まとめて更新する'); await sleep(200);
+    check(new RegExp(before + ' 件のアラートの対応状況を「' + last.name + '」にします').test(text(w, '#dialogRoot')), '実行の前に件数と状態を確かめる');
+    click(w, $(w, '#dialogRoot [data-r="0"]'), 'やめる'); await sleep(200);
+    check(shown.filter((id) => w.CM.alerts.find((a) => a.id === id).stageId !== last.id).length === before, '確かめる画面でやめると何も変わらない');
+    click(w, $(w, '#bkRun'), 'まとめて更新する'); await sleep(200);
+    const histLen = w.CM.alerts.find((a) => a.id === shown[0]).history.length;
+    click(w, $(w, '#dialogRoot [data-r="1"]'), '更新する'); await sleep(500);
+    check(shown.every((id) => w.CM.alerts.find((a) => a.id === id).stageId === last.id), '一覧に出ていたアラートがまとめて変わる');
+    const h = w.CM.alerts.find((a) => a.id === shown[0]).history;
+    check(h[h.length - 1].stageId === last.id && h[h.length - 1].pc, '履歴に名前とPC名つきで残る');
+    check(!$(w, '.modal'), '更新すると画面が閉じる');
+    change(w, $(w, 'select[data-af="type"]'), '', '絞り込みを戻す'); await sleep(300);
+    void histLen;
+  }
   check($$(w, '#alertDetail .led-list tbody tr').length === 3, 'アラートの詳細にも枠の一覧');
   check($$(w, '#alertDetail tr.chg').length >= 1, '変わった枠に印が付く');
   // カメラの編集: 枠を描く

@@ -604,12 +604,57 @@
       '<label>カメラ <select data-af="cam"><option value="">すべて</option>' + camOpts + '</select></label>' +
       '<label>種類 <select data-af="type"><option value="">すべて</option>' + S.ALERT_TYPES.map((t) => '<option value="' + t.id + '"' + (f.type === t.id ? ' selected' : '') + '>' + t.name + '</option>').join('') + '</select></label>' +
       '<label>状態 <select data-af="stage"><option value="">すべて</option><option value="open"' + (f.stage === 'open' ? ' selected' : '') + '>対応が終わっていないもの</option>' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (f.stage === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
-      '<span class="grow"></span><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
+      '<span class="grow"></span><button id="alertBulk"' + (list.length ? '' : ' disabled') + ' title="いま一覧に出ているアラートの対応状況をまとめて変えます">一括更新</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
       '<div class="split"><div class="panel" style="padding:0;max-height:calc(100vh - 230px);overflow:auto">' +
       (list.length ? '<table class="list"><thead><tr><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="noimg" style="padding:30px">条件に合うアラートはありません</div>') +
       '</div><div class="panel" id="alertDetail">' + alertDetailHtml(sel) + '</div></div>';
     hydrate(view);
+  }
+
+  /* 一括更新: いまの絞り込みで一覧に出ているアラートの対応状況をまとめて変える。実行の前に確かめる */
+  function bulkStageModal() {
+    const list = filteredAlerts();
+    if (!list.length) return;
+    const m = modal(
+      '<h2>アラートの一括更新</h2>' +
+      '<p class="muted">いまの絞り込みで一覧に出ているアラート <b id="bkAll">' + list.length + '</b> 件の対応状況を、まとめて変えます。すでに選んだ状態のものは変えません。1件ずつのときと同じく、全部の履歴に名前とPC名が残ります。</p>' +
+      '<div class="form">' +
+      '<label>対応状況</label><select id="bkStage">' + CM.settings.stages.map((s) => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('') + '</select>' +
+      '<label>対応した人</label><input type="text" id="bkUser" list="bkNames" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:180px">' +
+      '<datalist id="bkNames">' + CM.recentNames().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
+      (CM.pc ? '<label>このPC</label><span>' + esc(CM.pc) + '</span>'
+        : '<label>このPCの名前</label><input type="text" id="bkPc" maxlength="40" placeholder="例: 事務所PC-1" style="width:180px">') +
+      '<label>メモ</label><textarea id="bkMemo" placeholder="メモ(全部の履歴に同じメモが付きます)"></textarea>' +
+      '</div>' +
+      '<p id="bkCount" class="muted"></p>' +
+      '<div class="acts"><button id="bkCancel">やめる</button><button class="primary" id="bkRun">まとめて更新する</button></div>');
+    const targets = () => { const st = $('#bkStage', m).value; return list.filter((a) => a.stageId !== st); };
+    const stageName = () => { const s = CM.settings.stages.find((x) => x.id === $('#bkStage', m).value); return s ? s.name : ''; };
+    const count = () => { $('#bkCount', m).textContent = '変わるのは ' + targets().length + ' 件です(「' + stageName() + '」にします)。'; };
+    // ふだんは最後の段階(対応済など)を選んでおく
+    const stages = CM.settings.stages;
+    if (stages.length) $('#bkStage', m).value = stages[stages.length - 1].id;
+    count();
+    $('#bkStage', m).onchange = count;
+    $('#bkCancel', m).onclick = closeModal;
+    $('#bkRun', m).onclick = async () => {
+      const user = $('#bkUser', m).value.trim();
+      if (!user) { await tell('対応した人の名前を入れてください。'); $('#bkUser', m).focus(); return; }
+      const pcBox = $('#bkPc', m);
+      const pc = pcBox ? pcBox.value.trim() : CM.pc;
+      if (!pc) { await tell('このPCの名前を入れてください。一度入れると、次からは自動で付きます。'); pcBox.focus(); return; }
+      const tg = targets();
+      if (!tg.length) { await tell('「' + stageName() + '」でないアラートはありません。変えるものはありません。'); return; }
+      const ok = await ask(tg.length + ' 件のアラートの対応状況を「' + stageName() + '」にします。\n対応した人: ' + user + '(' + pc + ')\n\nまとめて更新してよいですか。', tg.length + ' 件を更新する');
+      if (!ok) return;
+      const name = stageName();
+      if (pcBox) CM.setPc(pc);
+      CM.setUser(user);
+      const n = await CM.setAlertStages(tg.map((a) => a.id), $('#bkStage', m).value, $('#bkMemo', m).value.trim(), { user: user, pc: CM.pc });
+      closeModal();
+      toast(n + ' 件のアラートを「' + name + '」にしました(' + user + '・' + CM.pc + ')', 'info');
+    };
   }
 
   function alertDetailHtml(a) {
@@ -1838,6 +1883,7 @@
         toast('対応状況を記録しました(' + user + '・' + CM.pc + ')', 'info');
         return;
       }
+      if (btn.id === 'alertBulk') { bulkStageModal(); return; }
       if (btn.id === 'alertCsv') { CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }
       // 履歴
       if (btn.dataset.view) { const r = findRecord(btn.dataset.view); if (r) showRecordModal(r); return; }

@@ -544,6 +544,25 @@
     CM.emit('change');
   };
 
+  /* 対応状況をまとめて変える。1件ずつと同じく、全部の履歴に人・PC・日時・メモを残す。変えた件数を返す */
+  CM.setAlertStages = async function (alertIds, stageId, memo, who) {
+    who = who || {};
+    const at = Date.now();
+    const months = new Set();
+    let n = 0;
+    for (const id of alertIds) {
+      const al = CM.alerts.find((a) => a.id === id);
+      if (!al) continue;
+      al.stageId = stageId;
+      al.history.push({ at: at, user: who.user || CM.user || '-', pc: who.pc != null ? who.pc : CM.pc || '', stageId: stageId, memo: memo || '' });
+      months.add(U.ym(new Date(al.at)));
+      n++;
+    }
+    for (const m of months) await saveMonth(m);
+    if (n) CM.emit('change');
+    return n;
+  };
+
   /* ---------- このPCの初期設定 ----------
    * 記録の保存先がフォルダなら、中に使うフォルダを作っておく。作ったフォルダの名前を返す */
   CM.STORE_DIRS = ['records', 'alerts'];
