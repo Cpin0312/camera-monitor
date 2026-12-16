@@ -255,5 +255,21 @@
     CM.silent = false;
   }
 
-  root.CMDemo = { active, start, sourceRoot, clock: DemoClock, ledColors: { on: LEDS.map((l) => l.color), off: LED_OFF } };
+  /* デモの共有フォルダ。中の設定ファイルはデモの設定で、アプリ名だけ変えてある(読み込んだのが分かるように) */
+  const sharedRoot = {
+    kind: 'directory',
+    name: 'デモの共有フォルダ',
+    async *entries() { yield ['camera-monitor-settings.json', await this.getFileHandle('camera-monitor-settings.json')]; },
+    async getFileHandle(name) {
+      if (name !== 'camera-monitor-settings.json') throw notFound();
+      const s = demoSettings();
+      s.appName = 'カメラ監視(デモ・共有の設定)';
+      const text = JSON.stringify(s, null, 2);
+      return { kind: 'file', name: name, getFile: async () => new File([text], name, { type: 'application/json', lastModified: SHARED_TIME }) };
+    },
+    async getDirectoryHandle() { throw notFound(); },
+  };
+  const SHARED_TIME = Date.now() - 3600000;
+
+  root.CMDemo = { active, start, sourceRoot, sharedRoot, clock: DemoClock, ledColors: { on: LEDS.map((l) => l.color), off: LED_OFF } };
 })(window);

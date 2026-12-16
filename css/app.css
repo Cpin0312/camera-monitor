@@ -278,6 +278,7 @@ body.colr-drag, body.colr-drag * { cursor: col-resize !important; user-select: n
 .su-list td.st { width: 28px; font-size: 16px; text-align: center; }
 .su-list td.st.ok { color: var(--green); }
 .su-list td.st.todo { color: var(--yellow); }
+.su-list td.st.opt { color: var(--sub); }
 .su-list td.what { white-space: nowrap; font-weight: bold; }
 .su-list .row { flex-wrap: wrap; }
 

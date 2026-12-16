@@ -743,10 +743,78 @@ async function firstRun() {
   return w;
 }
 
+async function sharedRun() {
+  log('== 共有の設定');
+  const w = makeDom('?demo');
+  await sleep(1500);
+  w.CM.setPc('テストPC');
+  // デモの共有フォルダを選ぶと、その中の設定を読む
+  click(w, $(w, '.tab[data-tab="settings"]'), 'tab settings'); await sleep(400);
+  check(/共有の設定\(全員で同じ設定を使う\)/.test(text(w, '#sharedPanel')) && /使っていません/.test(text(w, '#sharedPanel')), '設定タブに共有の設定がある');
+  click(w, $(w, '#sharedPanel [data-act="shared-choose"]'), '共有フォルダを選ぶ'); await sleep(600);
+  check(w.CM.settings.appName === 'カメラ監視(デモ・共有の設定)' && text(w, '#appName') === w.CM.settings.appName, '共有フォルダの設定ファイルを読んで反映する: ' + w.CM.settings.appName);
+  check(/共有の設定と同じです/.test(text(w, '#sharedPanel')) && /デモの共有フォルダ/.test(text(w, '#sharedPanel')), '状態に「共有の設定と同じです」');
+  // 書き換えられる作り物の共有フォルダ。書き込みの呼び出しがあれば記録する
+  let txt = JSON.stringify(Object.assign({}, w.CM.settings, { appName: '共有テスト' }));
+  let mt = Date.now() - 5000;
+  const writes = [];
+  const nf = () => { const e = new Error('ない'); e.name = 'NotFoundError'; return e; };
+  const dir = {
+    kind: 'directory', name: '共有テスト',
+    getFileHandle: async (n, o) => {
+      if (o && o.create) writes.push('create ' + n);
+      if (n !== w.CM.SHARED_FILE || txt == null) throw nf();
+      return { kind: 'file', name: n, getFile: async () => new w.File([txt], n, { lastModified: mt }), createWritable: async () => { writes.push('write ' + n); } };
+    },
+    getDirectoryHandle: async () => { writes.push('dir'); throw nf(); },
+    removeEntry: async () => { writes.push('remove'); },
+  };
+  check((await w.CM.chooseSharedFolder(dir)) === 'applied' && w.CM.settings.appName === '共有テスト', '選び直した共有フォルダの設定にする');
+  // このPCだけで変えると「違います」と出る。同じファイルを読み直しても、このPCの変更は残す
+  await w.CM.applySettings(Object.assign({}, w.CM.settings, { appName: 'このPCだけ' }));
+  await sleep(400);
+  check(w.CM.sharedDiffers() && /このPCの設定は、共有の設定と違います/.test(text(w, '[data-notice="shared"]')), 'このPCで変えると、共有の設定と違うと出る');
+  check((await w.CM.loadShared(false)) === 'same' && w.CM.settings.appName === 'このPCだけ', '共有のファイルが同じなら、このPCの変更はそのまま');
+  // 共有のファイルが差し替わったら、決まった間隔で読み直して反映する
+  txt = JSON.stringify(Object.assign({}, w.CM.settings, { appName: '共有テスト2' }));
+  mt += 60000;
+  w.CM.shared.readAt = Date.now() - 61000;
+  await w.CM.tick(); await sleep(400);
+  check(w.CM.settings.appName === '共有テスト2' && !w.CM.sharedDiffers(), '差し替えた共有のファイルを読み直して、このPCの設定にする');
+  check(/共有の設定が新しくなったので、このPCの設定に反映しました/.test(text(w, '#toasts')), '反映したことを知らせる');
+  // 「共有の設定に戻す」
+  await w.CM.applySettings(Object.assign({}, w.CM.settings, { appName: 'また変えた' }));
+  await sleep(400);
+  click(w, $(w, '[data-notice="shared"] [data-act="shared-revert"]'), '共有の設定に戻す'); await sleep(600);
+  check(w.CM.settings.appName === '共有テスト2', '「共有の設定に戻す」で共有の設定になる');
+  // ファイルがない・壊れているときは、このPCの設定のまま動き、知らせる
+  txt = null;
+  check((await w.CM.loadShared(false)) === 'missing' && w.CM.settings.appName === '共有テスト2', 'ファイルがないときは今の設定のまま');
+  await sleep(300);
+  check(/設定ファイル\(camera-monitor-settings\.json\)がありません/.test(text(w, '[data-notice="shared"]')), 'ファイルがないと上に出る');
+  txt = '{こわれた'; mt += 1000;
+  check((await w.CM.loadShared(false)) === 'error' && w.CM.settings.appName === '共有テスト2', '壊れたファイルは読まず、今の設定のまま');
+  await sleep(300);
+  check(/共有の設定ファイルを読めませんでした/.test(text(w, '[data-notice="shared"]')), '読めないと上に出る');
+  check(writes.length === 0, '共有フォルダには一度も書き込まない: ' + writes.join(','));
+  // 書き出す設定にはPC名・操作者名が入らない
+  w.CM.setUser('テスト太郎');
+  const ex = w.CM.sharedExportText();
+  check(ex.indexOf('テストPC') < 0 && ex.indexOf('テスト太郎') < 0 && Array.isArray(JSON.parse(ex).cameras), '書き出す設定にPC名・操作者名は入らない');
+  // 初期設定の画面にも共有の設定がある
+  click(w, $(w, '[data-act="setup"]'), '初期設定を開く'); await sleep(500);
+  check(/共有の設定/.test(text(w, '#suBody')) && !!$(w, '#suBody [data-su="shared"]'), '初期設定の画面で共有フォルダを選べる');
+  click(w, $(w, '#suClose'), '閉じる'); await sleep(300);
+  // やめる
+  await w.CM.stopShared(); await sleep(300);
+  check(!w.CM.sharedRoot && !$(w, '[data-notice="shared"]'), '共有をやめると、このPCだけの設定に戻る');
+}
+
 (async () => {
   try { await demoRun(); } catch (e) { errors.push('demoRun: ' + e.stack); }
   try { await firstRun(); } catch (e) { errors.push('firstRun: ' + e.stack); }
   try { await ledRun(); } catch (e) { errors.push("ledRun: " + e.stack); }
+  try { await sharedRun(); } catch (e) { errors.push('sharedRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);

@@ -331,7 +331,7 @@
     } else if (!ST.supported) {
       out.push('<div class="banner error">このブラウザではフォルダを読めません。Google Chrome か Microsoft Edge で開いてください。<a class="btn" href="?demo">デモで試す</a></div>');
     } else {
-      if (CM.needRecordPermission || CM.needSourcePermission) {
+      if (CM.needRecordPermission || CM.needSourcePermission || CM.needSharedPermission) {
         out.push('<div class="banner">ブラウザを開き直したので、フォルダの使用をもう一度許可してください。許可するまで写真の取得は止まっています。<button class="primary" data-act="reconnect">許可する</button></div>');
       } else if (!CM.sourceRoot) {
         out.push('<div class="banner">まず、このPCの初期設定をしてください。写真の親フォルダや記録の保存先などを、まとめて決めます。<button class="primary" data-act="setup">初期設定を始める</button><button data-act="source">' + ICON.folder + ' 親フォルダだけ選ぶ</button><a class="btn" href="?demo">先にデモで試す</a></div>');
@@ -365,6 +365,20 @@
         (nt.skipped ? 'ほかに古い写真が ' + nt.skipped + ' 枚ありましたが、多すぎるため調べていません(設定の「さかのぼって調べる最大枚数」で変えられます)。' : '') + '</span>' +
         (al ? '<button class="primary" data-act="notice-alerts" data-nt="' + esc(nt.id) + '">アラートを見る</button>' : '') +
         '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
+    }
+    if (CM.sharedRoot && !CM.needSharedPermission) {
+      const sh = CM.shared;
+      if (sh.status === 'missing') {
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">共有フォルダ「' + esc(CM.sharedRoot.name) + '」に設定ファイル(' + CM.SHARED_FILE + ')がありません。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
+      } else if (sh.status === 'error') {
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">共有の設定ファイルを読めませんでした(' + esc(sh.error || '') + ')。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
+      } else if (CM.sharedDiffers()) {
+        const key = JSON.stringify(CM.settings).length + ':' + (sh.fileTime || 0);
+        if (ui.diffHidden !== key) {
+          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>このPCの設定は、共有の設定と違います。</b>このPCだけの変更です。全員に反映するには、設定を書き出して、共有フォルダの ' + CM.SHARED_FILE + ' と差し替えてください。共有のファイルが差し替わると、このPCの設定もそれに合わせます。</span>' +
+            '<button class="primary" data-act="shared-export">設定を書き出す</button><button data-act="shared-revert">共有の設定に戻す</button><button data-act="shared-hide" data-key="' + esc(key) + '">閉じる</button></div>');
+        }
+      }
     }
     if (CM.lag) {
       out.push('<div class="banner notice lag" data-notice="lag"><span class="grow"><b>確認が予定より最大 ' + durText(CM.lag.maxMs) + ' 遅れました。</b>' +
@@ -950,11 +964,10 @@
       numRow('toastSeconds', '画面の知らせを消すまでの秒数', '秒', 1, 600) +
       numRow('catchupMax', 'さかのぼって調べる最大枚数(開き直したとき)', '枚(カメラごと、0は調べない)', 0, 100000) +
       numRow('lateSec', '「確認が遅れました」と出すまでの遅れ', '秒', 10, 86400) +
+      numRow('sharedReloadSec', '共有の設定ファイルを読み直す間隔', '秒', 10, 86400) +
       '</div></div>' +
       // 書き出し
-      '<div class="panel wide"><h3>設定の書き出しと読み込み</h3><div class="row"><button data-act="export-settings">設定をファイルに書き出す</button>' +
-      '<button data-act="import-settings">ファイルから読み込む</button><input type="file" id="importFile" accept=".json,application/json" class="hidden">' +
-      '<span class="muted">ほかのパソコンへ設定を移すときに使います。読み込んだ設定は「保存」を押すと反映されます。</span></div></div>' +
+      sharedPanel() +
       // 初期化
       '<div class="panel wide"><h3>初期化</h3><div class="row">' +
       '<label><input type="checkbox" id="rsSettings"> 設定(カメラ・エリア・アラートの段階など)</label>' +
@@ -1735,7 +1748,7 @@
       '<div id="suBody">確かめています…</div>' +
       '<div class="acts"><span class="grow"></span><button id="suClose">閉じる</button><button class="primary" id="suDone">初期設定を終える</button></div>', true);
     let made = null;
-    const row = (ok, what, body) => '<tr><td class="st ' + (ok ? 'ok' : 'todo') + '">' + (ok ? '✓' : '!') + '</td><td class="what">' + what + '</td><td>' + body + '</td></tr>';
+    const row = (ok, what, body) => '<tr><td class="st ' + (ok === 'opt' ? 'opt' : ok ? 'ok' : 'todo') + '">' + (ok === 'opt' ? '−' : ok ? '✓' : '!') + '</td><td class="what">' + what + '</td><td>' + body + '</td></tr>';
     const draw = async () => {
       if (!m.isConnected) return;
       // 記録の保存先がフォルダなら、中に使うフォルダを作る(もうあれば何もしない)
@@ -1744,6 +1757,8 @@
       const perm = hasN ? Notification.permission : 'none';
       const kind = CM.backend ? CM.backend.kind : null;
       const rows = [
+        row(CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : 'opt', '共有の設定', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '使わない') + '</span><button data-su="shared">' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : '共有フォルダを選ぶ') + '</button></div>' +
+          '<div class="muted">' + (CM.sharedRoot && CM.shared.status === 'missing' ? '<b>この中に ' + CM.SHARED_FILE + ' がありません。</b>' : '') + 'ツールのHTMLと同じ共有フォルダを選ぶと、そこにある設定(' + CM.SHARED_FILE + ')を起動のたびに読み、カメラなどの設定を全員でそろえます。読むだけで、書き込みません。使わないときは選ばなくて構いません。</div>'),
         row(!!CM.pc, 'このPCの名前', '<div class="row"><input type="text" id="suPc" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:200px"><button data-su="pc">このPCに覚えさせる</button></div><div class="muted">対応の記録に名前といっしょに付きます。</div>'),
         row(!!CM.sourceRoot, '写真の親フォルダ', demo ? '<span class="muted">デモでは作り物のフォルダを使います。</span>'
           : '<div class="row"><span>' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '</span><button data-su="source">' + ICON.folder + ' ' + (CM.sourceRoot ? '選び直す' : '選ぶ') + '</button></div><div class="muted">カメラの写真が入っている親フォルダです。読むだけで、書き込みません。</div>'),
@@ -1770,6 +1785,7 @@
           toast('このPCの名前を「' + v + '」にしました', 'info');
         }
         if (k === 'source') await CM.chooseSourceFolder();
+        if (k === 'shared') { await CM.chooseSharedFolder(demo ? root.CMDemo.sharedRoot : null); ui.draft = null; }
         if (k === 'store-folder') { await CM.setStorage('folder'); ui.draft = null; }
         if (k === 'store-browser') { await CM.setStorage('browser'); ui.draft = null; }
         if (k === 'mkdir') await CM.prepareStore();
@@ -1911,6 +1927,33 @@
       try {
         if (a === 'reconnect') await CM.reconnect();
         if (a === 'notice-close') CM.dismissNotice(act.dataset.nt);
+        if (a === 'shared-export') await exportShared();
+        if (a === 'shared-hide') { ui.diffHidden = act.dataset.key; renderBanners(); }
+        if (a === 'shared-reload' || a === 'shared-revert') {
+          if (a === 'shared-revert' && !(await requirePc('共有の設定に戻す'))) return;
+          const res = await CM.loadShared(a === 'shared-revert');
+          ui.draft = null;
+          if (res === 'missing') toast('共有フォルダに ' + CM.SHARED_FILE + ' がありません', 'fail', { seconds: 6 });
+          else if (res === 'error') toast('共有の設定ファイルを読めませんでした', 'fail', { seconds: 6 });
+          else if (res === 'same') toast('共有の設定は変わっていません', 'info');
+          else if (res === 'applied' && !CM.sharedDiffers()) toast('共有の設定にしました', 'info');
+          render();
+        }
+        if (a === 'shared-choose') {
+          const demo = root.CMDemo && root.CMDemo.active;
+          const res = await CM.chooseSharedFolder(demo ? root.CMDemo.sharedRoot : null);
+          ui.draft = null;
+          if (res === 'missing') toast('「' + CM.sharedRoot.name + '」を共有フォルダにしました。中に ' + CM.SHARED_FILE + ' はまだありません。', 'info', { seconds: 8 });
+          else if (res === 'error') toast('共有の設定ファイルを読めませんでした', 'fail', { seconds: 6 });
+          else toast('共有フォルダ「' + CM.sharedRoot.name + '」の設定を使います', 'info');
+          render();
+        }
+        if (a === 'shared-stop') {
+          if (!(await ask('共有の設定を使うのをやめますか。このPCの設定は今のまま残り、これからはこのPCだけの設定になります。', 'やめる'))) return;
+          await CM.stopShared();
+          toast('共有の設定を使うのをやめました', 'info');
+          render();
+        }
         if (a === 'notice-alerts') {
           const nt = (CM.notices || []).find((x) => x.id === act.dataset.nt);
           const newest = nt && nt.alerts.slice().sort((x, y) => y.at - x.at)[0];
@@ -2141,7 +2184,7 @@
       render();
       return;
     }
-    if (btn.dataset.act === 'export-settings') { if (!(await requirePc('設定の書き出し'))) return; CM.download('camera-monitor-settings.json', JSON.stringify(CM.settings, null, 2), 'application/json'); return; }
+    if (btn.dataset.act === 'export-settings') { await exportShared(); return; }
     if (btn.dataset.act === 'import-settings') { if (!(await requirePc('設定の読み込み'))) return; $('#importFile').click(); return; }
     if (btn.id === 'saveSettings') {
       if (!(await requirePc('設定の保存'))) return;
@@ -2156,6 +2199,35 @@
       return;
     }
     if (btn.id === 'resetSettings') { ui.draft = JSON.parse(JSON.stringify(CM.settings)); ui.draftDirty = false; renderSettings(view); }
+  }
+
+  function sharedPanel() {
+    const sh = CM.shared;
+    const st = !CM.sharedRoot ? '使っていません(このPCだけの設定で動いています)'
+      : CM.needSharedPermission ? '共有フォルダの使用をもう一度許可してください(上の「許可する」)'
+        : sh.status === 'missing' ? '共有フォルダに ' + CM.SHARED_FILE + ' がありません'
+          : sh.status === 'error' ? '設定ファイルを読めませんでした(' + esc(sh.error || '') + ')'
+            : CM.sharedDiffers() ? '<b>このPCで変えた設定があり、共有の設定と違います</b>' : '共有の設定と同じです';
+    return '<div class="panel wide" id="sharedPanel"><h3>共有の設定(全員で同じ設定を使う)</h3><div class="form">' +
+      '<label>共有フォルダ</label><div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '未選択') + '</span>' +
+      '<button data-act="shared-choose">' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : '共有フォルダを選ぶ') + '</button>' +
+      (CM.sharedRoot ? '<button data-act="shared-reload">今すぐ読み直す</button><button data-act="shared-revert"' + (sh.settings ? '' : ' disabled') + '>共有の設定に戻す</button><button data-act="shared-stop">共有をやめる</button>' : '') + '</div>' +
+      '<label>状態</label><div>' + st + (sh.readAt ? '<span class="muted">  最後に読んだ時刻 ' + U.fmtDateTime(sh.readAt) + (sh.fileTime ? '、ファイルの更新 ' + U.fmtDateTime(sh.fileTime) : '') + '</span>' : '') + '</div>' +
+      '<div class="full muted">ツールのHTMLと同じ共有フォルダを選ぶと、その中の ' + CM.SHARED_FILE + ' を起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読みます(読むだけで、共有フォルダには書き込みません)。' +
+      '共有のファイルが新しくなったら、このPCの設定もそれに合わせます。このPCで変えた設定は、共有のファイルが差し替わるまでこのPCだけに残ります。PC名・操作者名・記録は共有されません。</div>' +
+      '<label>設定を書き出す</label><div class="row"><button class="primary" data-act="export-settings">設定を書き出す(共有用)</button>' +
+      '<span class="muted">' + CM.SHARED_FILE + ' をこのPCに保存します。全員に反映するには、共有フォルダに置いてください(前のファイルは差し替え)。</span></div>' +
+      '<label>ファイルから読み込む</label><div class="row"><button data-act="import-settings">ファイルから読み込む</button><input type="file" id="importFile" accept=".json,application/json" class="hidden">' +
+      '<span class="muted">読み込んだ設定は「保存」を押すと反映されます。</span></div>' +
+      '</div></div>';
+  }
+
+  /* 設定を書き出す(共有用)。PC名・操作者名・記録・フォルダの場所は入らない */
+  async function exportShared() {
+    if (!(await requirePc('設定の書き出し'))) return;
+    if (ui.tab === 'settings' && ui.draftDirty) { tell('設定タブに保存していない変更があります。「保存」を押してから書き出してください。'); return; }
+    CM.download(CM.SHARED_FILE, CM.sharedExportText(), 'application/json');
+    toast(CM.SHARED_FILE + ' を書き出しました。全員に反映するには、ツールのHTMLと同じ共有フォルダに置いてください(前のファイルは差し替えます)。', 'info', { seconds: 10 });
   }
 
   async function importSettings(file) {

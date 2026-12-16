@@ -18,6 +18,7 @@
     sourceRoot: null,     // 写真を読む親フォルダ
     sourceOk: false,
     needSourcePermission: false,
+    needSharedPermission: false,
     days: new Map(),      // 'YYYY-MM-DD' -> 撮影記録の配列
     alerts: [],           // 読み込んだアラートすべて
     rt: {},               // カメラごとの動いている状態
@@ -86,6 +87,13 @@
       CM.needSourcePermission = !CM.sourceOk;
     }
     if (CM.backend) await CM.loadAll();
+    const sh = await ST.meta.get('sharedDir');
+    if (sh) {
+      CM.sharedRoot = sh;
+      CM.sharedOk = await ST.ensurePermission(sh, 'read', false);
+      CM.needSharedPermission = !CM.sharedOk;
+      if (CM.sharedOk && CM.backend) await CM.loadShared(false);
+    }
     CM.startScheduler();
     CM.emit('change');
     CM.catchUpAll('open').catch((e) => console.error(e));
@@ -105,8 +113,95 @@
       CM.sourceOk = await ST.ensurePermission(CM.sourceRoot, 'read', true);
       CM.needSourcePermission = !CM.sourceOk;
     }
+    if (CM.needSharedPermission && CM.sharedRoot) {
+      CM.sharedOk = await ST.ensurePermission(CM.sharedRoot, 'read', true);
+      CM.needSharedPermission = !CM.sharedOk;
+      if (CM.sharedOk && CM.backend) await CM.loadShared(false);
+    }
     CM.emit('change');
     CM.catchUpAll('open').catch((e) => console.error(e));
+  };
+
+  /* ---------- 共有の設定 ----------
+   * ツールのHTMLと同じ共有フォルダに置いた設定ファイルを、起動のたびと決まった間隔で読む。
+   * 共有フォルダは読むだけで、書き込みはしない。
+   * 決まり: 共有のファイルが新しくなったら(または初めて読んだら)、その内容をこのPCの設定にする。
+   * このPCで変えた設定は、共有のファイルが差し替わるまでこのPCだけに残る(画面の上に「違います」と出す)。 */
+  CM.SHARED_FILE = 'camera-monitor-settings.json';
+  CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null };
+  const SHARED_STAMP_KEY = 'cm.sharedStamp';
+  const stampKey = () => (root.CMDemo && root.CMDemo.active ? 'cm.demoSharedStamp' : SHARED_STAMP_KEY);
+
+  CM.chooseSharedFolder = async function (handle) {
+    const h = handle || await root.showDirectoryPicker({ id: 'cm-shared', mode: 'read' });
+    try { await ST.meta.set('sharedDir', h); } catch (e) { console.warn('共有フォルダの場所を覚えられませんでした', e); }
+    CM.sharedRoot = h;
+    CM.sharedOk = true;
+    CM.needSharedPermission = false;
+    localStorage.removeItem(stampKey());
+    const res = await CM.loadShared(true);
+    CM.emit('change');
+    return res;
+  };
+
+  CM.stopShared = async function () {
+    try { await ST.meta.del('sharedDir'); } catch (e) { /* 何もしない */ }
+    CM.sharedRoot = null;
+    CM.sharedOk = false;
+    CM.needSharedPermission = false;
+    localStorage.removeItem(stampKey());
+    CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null };
+    CM.emit('change');
+  };
+
+  /* 共有のファイルを読む。force なら、前に読んだときと同じファイルでもこのPCの設定にする。
+   * 返す値: 'applied'(反映した) / 'same'(変わっていない) / 'missing'(ファイルがない) / 'error'(読めない) / null(共有を使っていない) */
+  CM.loadShared = async function (force) {
+    if (!CM.sharedRoot || !CM.sharedOk) return null;
+    CM.shared.readAt = Date.now();
+    let file;
+    try {
+      const fh = await CM.sharedRoot.getFileHandle(CM.SHARED_FILE);
+      file = await fh.getFile();
+    } catch (e) {
+      CM.shared.status = e && e.name === 'NotFoundError' ? 'missing' : 'error';
+      CM.shared.error = CM.shared.status === 'missing' ? null : (e && e.message) || String(e);
+      CM.emit('change');
+      return CM.shared.status;
+    }
+    const stamp = file.lastModified + ':' + file.size;
+    let obj;
+    try {
+      obj = JSON.parse(await file.text());
+      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.cameras)) throw new Error('この設定ファイルの形が違います');
+    } catch (e) {
+      CM.shared.status = 'error';
+      CM.shared.error = e.message;
+      CM.emit('change');
+      return 'error';
+    }
+    CM.shared.settings = S.normalize(obj);
+    CM.shared.fileTime = file.lastModified;
+    CM.shared.error = null;
+    if (!force && localStorage.getItem(stampKey()) === stamp) { CM.shared.status = 'same'; CM.emit('change'); return 'same'; }
+    const first = !localStorage.getItem(stampKey());
+    localStorage.setItem(stampKey(), stamp);
+    const changed = JSON.stringify(CM.settings) !== JSON.stringify(CM.shared.settings);
+    if (changed) await CM.applySettings(CM.shared.settings);
+    CM.shared.status = 'applied';
+    if (changed) CM.emit('info', first || force ? '共有の設定を読み込みました。' : '共有の設定が新しくなったので、このPCの設定に反映しました(' + U.fmtDateTime(file.lastModified) + ' のファイル)。');
+    CM.emit('change');
+    return 'applied';
+  };
+
+  /* このPCの設定が、共有の設定と違うか */
+  CM.sharedDiffers = function () {
+    return !!(CM.sharedRoot && CM.shared.settings && JSON.stringify(S.normalize(CM.settings)) !== JSON.stringify(CM.shared.settings));
+  };
+
+  /* 書き出す設定(共有用)。設定そのものだけで、PC名・操作者名・記録・フォルダの場所は入らない */
+  CM.sharedExportText = function () {
+    return JSON.stringify(S.normalize(CM.settings), null, 2);
   };
 
   CM.chooseSourceFolder = async function () {
@@ -731,8 +826,12 @@
   };
 
   CM.tick = async function () {
-    if (!CM.backend || !CM.sourceOk) return;
     const now = Date.now();
+    if (CM.sharedRoot && CM.sharedOk && CM.backend) {
+      const every = Math.max(10, Number(CM.settings.numbers.sharedReloadSec) || 60) * 1000;
+      if (!CM.shared.readAt || now - CM.shared.readAt >= every) await CM.loadShared(false).catch((e) => console.error(e));
+    }
+    if (!CM.backend || !CM.sourceOk) return;
     // 前の確認からの間。裏のタブやスリープで、5秒ごとのはずが大きく空くことがある
     const gap = CM.lastTickAt ? now - CM.lastTickAt : 0;
     CM.lastTickAt = now;
