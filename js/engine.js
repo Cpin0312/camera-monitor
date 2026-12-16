@@ -22,7 +22,8 @@
     alerts: [],           // 読み込んだアラートすべて
     rt: {},               // カメラごとの動いている状態
     baselineGray: {},
-    user: localStorage.getItem('cm.user') || '',
+    user: localStorage.getItem('cm.user') || '',  // 前回、対応を記録した人の名前(このPCのブラウザが覚える)
+    pc: localStorage.getItem('cm.pc') || '',      // このPCの名前(PCごとに一度だけ入力してもらう)
     listeners: {},
     timer: null,
     started: false,
@@ -39,10 +40,23 @@
   CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
   CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: id }).name;
   CM.runtime = function (id) {
-    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, failStreak: 0, lastNotified: {}, busy: false, last: null };
+    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, failStreak: 0, lastNotified: {}, busy: false, last: null };
     return CM.rt[id];
   };
-  CM.setUser = function (name) { CM.user = name; localStorage.setItem('cm.user', name); CM.emit('change'); };
+  CM.setUser = function (name) {
+    CM.user = name;
+    localStorage.setItem('cm.user', name);
+    const names = CM.recentNames().filter((n) => n !== name);
+    names.unshift(name);
+    localStorage.setItem('cm.names', JSON.stringify(names.slice(0, 20)));
+  };
+  /* このPCで使われた名前(入力の候補に出す) */
+  CM.recentNames = function () {
+    try { const a = JSON.parse(localStorage.getItem('cm.names') || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch (e) { return []; }
+  };
+  CM.setPc = function (name) { CM.pc = name; localStorage.setItem('cm.pc', name); };
+  /* 履歴の「誰が」の表し方。名前(PC名) */
+  CM.whoText = function (h) { return (h.user || '-') + (h.pc ? '(' + h.pc + ')' : ''); };
 
   /* ---------- 起動と保存先 ---------- */
   CM.init = async function () {
@@ -144,7 +158,6 @@
     if (txt) { try { raw = JSON.parse(txt); } catch (e) { console.warn('settings.json を読めません', e); } }
     CM.settings = S.normalize(raw);
     if (!txt) await CM.saveSettings();
-    if (!CM.user || CM.settings.users.indexOf(CM.user) < 0) CM.user = CM.settings.users[0];
     CM.days = new Map();
     CM.alerts = [];
     for (const name of (await CM.backend.list('alerts')).sort()) {
@@ -182,8 +195,9 @@
     for (const cam of CM.settings.cameras) {
       const o = old.cameras.find((c) => c.id === cam.id);
       if (!o || o.interval !== cam.interval || o.enabled !== cam.enabled || o.folder !== cam.folder) CM.runtime(cam.id).nextDue = null;
+      // 検査枠やしきい値が変わったら、次の取得でひとつ前の写真を測り直してから比べる
+      if (!o || JSON.stringify(o.leds || []) !== JSON.stringify(cam.leds || []) || o.folder !== cam.folder) CM.runtime(cam.id).prevLeds = null;
     }
-    if (CM.settings.users.indexOf(CM.user) < 0) CM.setUser(CM.settings.users[0]);
     await CM.saveSettings();
     CM.emit('change');
   };
@@ -318,7 +332,9 @@
   CM.latestForLive = async function (cam) {
     const f = await pickFromFolder(cam);
     if (!f) return null;
-    return { name: f.name, time: f.lastModified, url: await CM.imageUrl(cam, f.name) };
+    let leds = null;
+    if (cam.leds && cam.leds.length) { try { leds = await CM.measureLeds(f.file, cam.leds); } catch (e) { leds = null; } }
+    return { name: f.name, time: f.lastModified, url: await CM.imageUrl(cam, f.name), leds: leds };
   };
 
   /* ---------- 比べるための小さな白黒画像 ---------- */
@@ -336,6 +352,37 @@
     return g;
   }
   CM.toGray = toGray;
+
+  /* ---------- LEDの検査枠の明るさ ----------
+   * 写真をそのままの大きさ(横は最大1280画素)で描き、枠の中の明るさ(0〜255)の平均を出す。
+   * LEDは写真の中で小さいので、比べるための小さな白黒画像は使わない。 */
+  const LED_MAX_W = 1280;
+  CM.measureLeds = async function (blob, leds) {
+    if (!leds || !leds.length) return [];
+    const bmp = await createImageBitmap(blob);
+    const bw = bmp.width || 640, bh = bmp.height || 480;
+    const sc = Math.min(1, LED_MAX_W / bw);
+    const cw = Math.max(1, Math.round(bw * sc)), ch = Math.max(1, Math.round(bh * sc));
+    const canvas = Object.assign(document.createElement('canvas'), { width: cw, height: ch });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, cw, ch);
+    if (bmp.close) bmp.close();
+    return leds.map((l) => {
+      const r = l.rect;
+      const x = Math.min(cw - 1, Math.max(0, Math.floor(r.x * cw)));
+      const y = Math.min(ch - 1, Math.max(0, Math.floor(r.y * ch)));
+      const w = Math.max(1, Math.min(cw - x, Math.round(r.w * cw)));
+      const h = Math.max(1, Math.min(ch - y, Math.round(r.h * ch)));
+      const d = ctx.getImageData(x, y, w, h).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+      const v = Math.round(sum / (w * h));
+      return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, v: v, th: l.threshold, on: v > l.threshold };
+    });
+  };
+
+  CM.ledStateName = (on) => (on ? '点灯' : '消灯');
+  CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
   async function baselineGray(cam) {
     if (CM.baselineGray[cam.id] !== undefined) return CM.baselineGray[cam.id];
@@ -430,6 +477,28 @@
           }
           r.prevGray = gray;
         }
+        const leds = cam.leds || [];
+        if (leds.length) {
+          let cur = null;
+          try { cur = await CM.measureLeds(picked.file, leds); } catch (e) { console.warn('検査枠を測れません', picked.name, e); }
+          if (cur) {
+            // 比べる相手はひとつ前に取得できた写真。開き直した直後は、その写真を読み直して測る
+            if (!r.prevLeds && r.lastFile) {
+              const pf = await CM.readSourceFile(cam, r.lastFile.name);
+              if (pf) { try { r.prevLeds = toLedMap(await CM.measureLeds(pf, leds)); } catch (e) { r.prevLeds = null; } }
+            }
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, v: x.v, th: x.th, on: x.on }));
+            if (r.prevLeds) {
+              const changes = cur.filter((x) => r.prevLeds[x.id] !== undefined && r.prevLeds[x.id] !== x.on)
+                .map((x) => ({ id: x.id, name: x.name, from: r.prevLeds[x.id], to: x.on }));
+              if (changes.length) {
+                rec.ledChanges = changes;
+                if (a.led && a.led.on) rec.alertTypes.push('led');
+              }
+            }
+            r.prevLeds = toLedMap(cur);
+          }
+        }
         r.lastFile = { name: picked.name, lastModified: picked.lastModified };
         if (rec.alertTypes.length) rec.result = 'alert';
       }
@@ -441,6 +510,8 @@
       r.last = rec;
 
       for (const type of rec.alertTypes) {
+        // LEDの変化は、変わるたびに知らせる(再通知までの間でまとめない)
+        if (type === 'led') { raised.push(await addAlert(cam, rec, type)); continue; }
         const lastAt = r.lastNotified[type] || 0;
         if (now - lastAt < CM.settings.numbers.renotifyMin * 60000) continue; // 再通知までの間は新しく作らない
         r.lastNotified[type] = now;
@@ -455,6 +526,7 @@
   };
 
   function round1(v) { return v == null ? null : Math.round(v * 10) / 10; }
+  function toLedMap(list) { const m = {}; (list || []).forEach((x) => { m[x.id] = x.on; }); return m; }
 
   function firstOpenStage() {
     return CM.settings.stages.find((s) => !s.done) || CM.settings.stages[0];
@@ -465,8 +537,10 @@
     const al = {
       id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
       type: type, at: rec.taken, diff: type === 'fail' ? null : rec.diffs[type],
-      reason: type === 'fail' ? rec.reason : null, file: rec.file,
+      reason: type === 'fail' ? rec.reason : type === 'led' ? CM.ledChangesText(rec.ledChanges) : null, file: rec.file,
       rect: type === 'region' ? cam.alerts.region.rect : null,
+      leds: type === 'led' ? rec.leds : undefined,
+      ledChanges: type === 'led' ? rec.ledChanges : undefined,
       stageId: stage.id,
       history: [{ at: rec.taken, user: '(自動)', stageId: stage.id, memo: '発生' }],
     };
@@ -481,12 +555,37 @@
   }
 
   /* 対応状況を変える。対応した人、日時、メモを履歴に残す */
-  CM.setAlertStage = async function (alertId, stageId, memo) {
+  CM.setAlertStage = async function (alertId, stageId, memo, who) {
     const al = CM.alerts.find((a) => a.id === alertId);
     if (!al) return;
     al.stageId = stageId;
-    al.history.push({ at: Date.now(), user: CM.user || '-', stageId: stageId, memo: memo || '' });
+    who = who || {};
+    al.history.push({ at: Date.now(), user: who.user || CM.user || '-', pc: who.pc != null ? who.pc : CM.pc || '', stageId: stageId, memo: memo || '' });
     await saveMonth(U.ym(new Date(al.at)));
+    CM.emit('change');
+  };
+
+  /* 初期化。what.settings / what.records / what.baselines のうち真のものを消す。
+   * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
+  CM.resetData = async function (what) {
+    const b = CM.backend;
+    if (what.records) {
+      for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
+      CM.days = new Map();
+      CM.alerts = [];
+      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, failStreak: 0, lastNotified: {}, last: null }); });
+    }
+    if (what.baselines) {
+      for (const n of await b.list('baseline')) await b.remove('baseline/' + n);
+      CM.settings.cameras.forEach((c) => { delete c.baselineFile; delete c.baselineAt; });
+      CM.baselineGray = {};
+    }
+    if (what.settings) {
+      CM.settings = S.normalize(null);
+      CM.rt = {};
+      CM.baselineGray = {};
+    }
+    await CM.saveSettings();
     CM.emit('change');
   };
 
@@ -574,11 +673,25 @@
     return msg;
   };
 
+  /* このアラートをどの方法で知らせるか。カメラごとの設定(知らせない/このカメラだけ選ぶ)が一括の設定より優先 */
+  CM.notifyWays = function (cam) {
+    const nt = CM.settings.notify;
+    const cn = cam && cam.notify;
+    const out = {};
+    S.NOTIFY_WAYS.forEach((k) => {
+      out[k] = cn && cn.mode === 'off' ? false
+        : cn && cn.mode === 'custom' ? !!cn.ways[k]
+          : !!(nt.all.on && nt[k].on);
+    });
+    return out;
+  };
+
   CM.notify = function (al, only) {
     const nt = CM.settings.notify;
     const msg = CM.alertMessage(al);
     const title = CM.settings.appName + ' アラート';
-    const use = (k) => (only ? only === k : nt[k].on);
+    const ways = only ? null : CM.notifyWays(CM.camera(al.cameraId));
+    const use = (k) => (only ? only === k : ways[k]);
     if (use('screen')) CM.emit('toast', { alert: al, message: msg });
     if (use('sound')) playSound(nt.sound.type, nt.sound.volume);
     if (use('desktop') && root.Notification) {
@@ -631,11 +744,12 @@
   };
 
   CM.recordsCsv = function (records) {
-    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%']];
+    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%', 'LED(明るさ)']];
     for (const r of records) {
       const cam = CM.camera(r.cameraId) || {};
       rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), U.fmtDateTime(r.taken), resultName(r.result), r.file || '', r.reason || '',
-        (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'), val(r.diffs, 'baseline'), val(r.diffs, 'region')]);
+        (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'), val(r.diffs, 'baseline'), val(r.diffs, 'region'),
+        (r.leds || []).map((x) => x.name + ':' + CM.ledStateName(x.on) + '(' + x.v + ')').join(' ')]);
     }
     return U.toCsv(rows);
   };
@@ -645,7 +759,7 @@
     for (const a of alerts) {
       const cam = CM.camera(a.cameraId) || {};
       const st = CM.stage(a.stageId) || {};
-      const hist = a.history.map((h) => U.fmtDateTime(h.at) + ' ' + h.user + ' ' + ((CM.stage(h.stageId) || {}).name || '') + (h.memo ? ' ' + h.memo : '')).join(' | ');
+      const hist = a.history.map((h) => U.fmtDateTime(h.at) + ' ' + CM.whoText(h) + ' ' + ((CM.stage(h.stageId) || {}).name || '') + (h.memo ? ' ' + h.memo : '')).join(' | ');
       rows.push([U.fmtDateTime(a.at), cam.no, cam.name, CM.typeName(a.type), a.diff == null ? '' : a.diff, a.reason || '', st.name || '', hist]);
     }
     return U.toCsv(rows);

@@ -18,7 +18,17 @@
     { folder: 'camera02', name: '倉庫 奥', sky: '#2d3b52', floor: '#4f5866', shelf: '#6b7d4f' },
     { folder: 'camera03', name: '駐車場', sky: '#3c5a7a', floor: '#3d4148', shelf: '#9a9a9a' },
     { folder: 'camera04', name: '通用口', sky: '#3a3350', floor: '#55505f', shelf: '#7a5c6e' },
+    { folder: 'camera05', name: '制御盤 LED', panel: true },
   ];
+
+  /* camera05 の制御盤のランプ(LED)。運転は20分ごとに点いたり消えたり、異常はときどき点く、電源はいつも点いている */
+  const LED_X = [180, 306, 432], LED_Y = 210, LED_S = 28;
+  const LEDS = [
+    { id: 'led_run', name: '運転', color: '#5dff7a', on: (t) => Math.floor(t / 1200000) % 2 === 0 },
+    { id: 'led_alarm', name: '異常', color: '#ff7a6e', on: (t) => rand(Math.floor(t / 2400000) * 13 + 5) > 0.6 },
+    { id: 'led_power', name: '電源', color: '#ffd34d', on: () => true },
+  ];
+  const LED_OFF = '#202622';
 
   /* 同じ時刻なら同じ絵になるように、時刻から決まる乱数を使う */
   function rand(seed) {
@@ -37,6 +47,7 @@
 
   /* 人や車が写り込む時間帯 */
   function visitor(ci, t) {
+    if (CAMS[ci].panel) return null;
     const block = Math.floor(t / (12 * 60000));
     const r = rand(block * 31 + ci * 101);
     if (r < 0.72) return null;
@@ -62,6 +73,8 @@
     const g = cv.getContext('2d');
     const hour = new Date(t).getHours();
     const night = hour < 6 || hour >= 19;
+    if (c.panel) drawPanel(g, t);
+    else {
     g.fillStyle = c.sky; g.fillRect(0, 0, W, H * 0.45);
     g.fillStyle = c.floor; g.fillRect(0, H * 0.45, W, H * 0.55);
     // 棚や柱
@@ -82,6 +95,7 @@
     }
     // 夜は暗く
     if (night) { g.fillStyle = 'rgba(0,0,10,0.12)'; g.fillRect(0, 0, W, H); }
+    }
     // ざらつき
     for (let i = 0; i < 400; i++) {
       const r = rand(t / 1000 + i * 3.1 + ci);
@@ -97,6 +111,23 @@
     cache.set(key, file);
     while (cache.size > 400) cache.delete(cache.keys().next().value);
     return file;
+  }
+
+  /* 制御盤の絵 */
+  function drawPanel(g, t) {
+    g.fillStyle = '#23272d'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#3e454e'; g.fillRect(110, 90, 420, 300);
+    g.fillStyle = '#4a525c'; g.fillRect(122, 102, 396, 276);
+    g.fillStyle = '#2b3036'; g.fillRect(150, 300, 340, 50);
+    g.fillStyle = '#c9ced6'; g.font = '16px sans-serif';
+    g.fillText('制御盤 No.1', 140, 135);
+    LEDS.forEach((l, i) => {
+      const x = LED_X[i];
+      g.fillStyle = '#15181b'; g.fillRect(x - 4, LED_Y - 4, LED_S + 8, LED_S + 8);
+      g.fillStyle = l.on(t) ? l.color : LED_OFF; g.fillRect(x, LED_Y, LED_S, LED_S);
+      g.fillStyle = '#c9ced6'; g.font = '14px sans-serif';
+      g.fillText(l.name, x, LED_Y + LED_S + 24);
+    });
   }
 
   function notFound() {
@@ -165,7 +196,7 @@
     const s = S.defaultSettings();
     s.appName = 'カメラ監視(デモ)';
     s.users = ['山田', '佐藤', '鈴木'];
-    s.areas = [{ id: 'area_a', name: '倉庫' }, { id: 'area_b', name: '屋外' }];
+    s.areas = [{ id: 'area_a', name: '倉庫' }, { id: 'area_b', name: '屋外' }, { id: 'area_c', name: '設備' }];
     s.numbers.renotifyMin = 10;
     s.notify.sound.on = false;
     s.cameras = CAMS.map((c, i) => {
@@ -182,6 +213,18 @@
       cam.alerts.baseline.sens = 5;
       cam.alerts.baseline.on = i !== 2;
       if (i === 1) { cam.alerts.region.on = true; cam.alerts.region.rect = { x: 0.3, y: 0.4, w: 0.4, h: 0.45 }; }
+      if (c.panel) {
+        // LEDの検査枠を3つ置いておく(枠はランプより3画素ずつ広い)
+        cam.areaId = 'area_c';
+        cam.interval = 2;
+        cam.alerts.change.on = false;
+        cam.alerts.baseline.on = false;
+        cam.alerts.led.on = true;
+        cam.leds = LEDS.map((l, k) => ({
+          id: l.id, name: l.name, threshold: 80,
+          rect: { x: (LED_X[k] - 3) / W, y: (LED_Y - 3) / H, w: (LED_S + 6) / W, h: (LED_S + 6) / H },
+        }));
+      }
       s.cameras.push(cam);
       return cam;
     });
@@ -216,7 +259,7 @@
     CM.alerts.slice(4).forEach((a, i) => {
       if (i % 2 === 0) {
         a.stageId = 'st_done';
-        a.history.push({ at: a.at + 15 * 60000, user: '佐藤', stageId: 'st_done', memo: '見回り済み。問題なし' });
+        a.history.push({ at: a.at + 15 * 60000, user: '佐藤', pc: '事務所PC-1', stageId: 'st_done', memo: '見回り済み。問題なし' });
       }
     });
     DemoClock.offset = null;
@@ -224,5 +267,5 @@
     CM.silent = false;
   }
 
-  root.CMDemo = { active, start, sourceRoot, clock: DemoClock };
+  root.CMDemo = { active, start, sourceRoot, clock: DemoClock, ledColors: { on: LEDS.map((l) => l.color), off: LED_OFF } };
 })(window);

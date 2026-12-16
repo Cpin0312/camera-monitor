@@ -7,7 +7,10 @@
     { id: 'change', name: '前回からの大きな変化' },
     { id: 'baseline', name: '基準画像との違い' },
     { id: 'region', name: '指定範囲の変化' },
+    { id: 'led', name: 'LEDの変化' },
   ];
+
+  const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
 
   const FAIL_REASONS = {
     folder: 'フォルダが開けない',
@@ -39,6 +42,7 @@
       change: { on: false, sens: sens },
       baseline: { on: true, sens: sens },
       region: { on: false, sens: sens, rect: null },
+      led: { on: true },
     };
   }
 
@@ -51,6 +55,7 @@
       areas: [{ id: 'area_default', name: 'エリア1' }],
       cameras: [],
       notify: {
+        all: { on: true },                    // 一括: アラートが出たら知らせるか(カメラごとの設定があればそちらが優先)
         screen: { on: true, mode: 'sticky' }, // sticky: 確認を押すまで出し続ける / auto: 数秒で消える
         sound: { on: true, type: 'beep', volume: 50 },
         desktop: { on: false },
@@ -82,6 +87,55 @@
       interval: n.defaultInterval,
       enabled: true,
       alerts: defaultCameraAlerts(n.defaultSens),
+      leds: [], // LEDの検査枠 { id, name, rect: {x, y, w, h}(写真に対する割合), threshold }
+      // 知らせ方。default: 一括の設定に従う / off: このカメラは知らせない / custom: このカメラだけ ways で選ぶ
+      notify: defaultCameraNotify(),
+    };
+  }
+
+  const NOTIFY_WAYS = ['screen', 'sound', 'desktop', 'mailDraft', 'webhook'];
+  function defaultCameraNotify() {
+    return { mode: 'default', ways: { screen: true, sound: true, desktop: false, mailDraft: false, webhook: false } };
+  }
+  function cleanCameraNotify(n) {
+    const d = defaultCameraNotify();
+    if (!n || typeof n !== 'object') return d;
+    const mode = ['default', 'off', 'custom'].indexOf(n.mode) >= 0 ? n.mode : 'default';
+    const ways = {};
+    NOTIFY_WAYS.forEach((k) => { ways[k] = n.ways && typeof n.ways[k] === 'boolean' ? n.ways[k] : d.ways[k]; });
+    return { mode, ways };
+  }
+
+  /* 検査枠の次の名前。描いた順に LED1、LED2 … と付ける(空いている番号を使う) */
+  function nextLedName(leds) {
+    const used = new Set((leds || []).map((l) => l.name));
+    let i = 1;
+    while (used.has('LED' + i)) i++;
+    return 'LED' + i;
+  }
+
+  function newLed(leds, rect) {
+    return {
+      id: 'led_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: nextLedName(leds),
+      rect: rect,
+      threshold: LED_DEFAULT_THRESHOLD,
+    };
+  }
+
+  function cleanLed(l) {
+    const r = (l && l.rect) || {};
+    const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+    const rect = { x: clamp01(r.x), y: clamp01(r.y), w: clamp01(r.w), h: clamp01(r.h) };
+    if (rect.x + rect.w > 1) rect.w = 1 - rect.x;
+    if (rect.y + rect.h > 1) rect.h = 1 - rect.y;
+    let th = Math.round(Number(l && l.threshold));
+    if (!isFinite(th)) th = LED_DEFAULT_THRESHOLD;
+    return {
+      id: String((l && l.id) || ('led_' + Math.random().toString(36).slice(2, 10))),
+      name: String((l && l.name) || 'LED').slice(0, 40),
+      rect: rect,
+      threshold: Math.min(255, Math.max(0, th)),
     };
   }
 
@@ -103,6 +157,8 @@
       const da = defaultCameraAlerts(out.numbers.defaultSens);
       cam.alerts = Object.assign({}, da, c.alerts || {});
       for (const k of Object.keys(da)) cam.alerts[k] = Object.assign({}, da[k], cam.alerts[k] || {});
+      cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
+      cam.notify = cleanCameraNotify(c.notify);
       return cam;
     });
     return out;
@@ -113,7 +169,7 @@
     return arr.length ? arr : fallback;
   }
 
-  const api = { ALERT_TYPES, FAIL_REASONS, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

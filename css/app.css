@@ -192,3 +192,33 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .modal-back.top { z-index: 70; }
 .modal.small { width: 440px; }
 .dlg-text { font-size: 14px; line-height: 1.7; margin: 4px 0 8px; }
+
+/* ---------- 写真の上に重ねる枠(見張る範囲・LED検査枠) ---------- */
+.mainimg > [data-file], .detail-img > [data-file] { position: absolute; inset: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
+.mainimg > [data-file] > img, .detail-img > [data-file] > img { width: 100%; height: 100%; object-fit: contain; }
+.live-cell .img { position: relative; }
+.ovl { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.led-box { position: absolute; border: 2px solid #8b95a7; border-radius: 2px; box-sizing: border-box; }
+.led-box.on { border-color: var(--green); background: rgba(48,164,108,.22); box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.led-box.off { border-color: #8b95a7; background: rgba(0,0,0,.15); }
+.led-box.unk { border-color: var(--yellow); }
+.led-box.chg { outline: 2px dashed var(--yellow); outline-offset: 3px; }
+.led-tag { position: absolute; left: -2px; bottom: 100%; margin-bottom: 3px; white-space: nowrap; font-size: 11px; line-height: 1.4; padding: 0 5px; border-radius: 3px; background: rgba(8,14,26,.85); color: #c9d4e6; }
+.led-box.on .led-tag { color: #7ee2a8; }
+.led-box.tag-below .led-tag { bottom: auto; top: 100%; margin: 3px 0 0; }
+.chip.led-on { color: var(--green); background: rgba(48,164,108,.12); }
+.chip.led-off { color: #8b95a7; }
+table.led-list td, table.led-edit td { padding: 5px 8px; font-variant-numeric: tabular-nums; }
+table.led-list tr.chg td { background: rgba(245,165,36,.10); }
+.chg-note { color: var(--yellow); font-size: 12px; }
+.led-wrap img { max-height: 340px; }
+
+/* ---------- 履歴の表示切り替え ---------- */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: none; border-radius: 0; background: transparent; }
+.seg button.on { background: var(--blue); color: #fff; }
+table.hlist td { padding: 6px 8px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 撮影タイムラインは位置を固定(下にはり付けて、スクロールしても見える) ---------- */
+.shoot .timeline { position: sticky; bottom: -14px; z-index: 5; box-shadow: 0 -8px 18px rgba(4, 9, 20, .55); }
+.thumb.blank { visibility: hidden; cursor: default; }
