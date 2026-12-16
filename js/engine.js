@@ -63,6 +63,7 @@
       await root.CMDemo.start(CM);
       CM.startScheduler();
       CM.emit('change');
+      CM.catchUpAll('open').catch((e) => console.error(e));
       return;
     }
     CM.backendKind = (await ST.meta.get('storage')) || 'browser';
@@ -87,6 +88,7 @@
     if (CM.backend) await CM.loadAll();
     CM.startScheduler();
     CM.emit('change');
+    CM.catchUpAll('open').catch((e) => console.error(e));
   };
 
   /* ボタンを押したときに、もう一度フォルダの使用を許可してもらう */
@@ -104,6 +106,7 @@
       CM.needSourcePermission = !CM.sourceOk;
     }
     CM.emit('change');
+    CM.catchUpAll('open').catch((e) => console.error(e));
   };
 
   CM.chooseSourceFolder = async function () {
@@ -402,19 +405,24 @@
   };
 
   /* ---------- 取得とアラート判定 ---------- */
-  CM.capture = async function (cam, planned) {
+  /* given があるときは、その写真で記録する(閉じていた間の写真をさかのぼって調べるとき)。
+   * given = { file: {name, lastModified, file}, at: 写真の時刻, raised: 出たアラートを入れる配列 } */
+  CM.capture = async function (cam, planned, given) {
     const r = CM.runtime(cam.id);
     if (r.busy || !CM.backend) return null;
     r.busy = true;
-    const now = CM.now();
+    const now = given ? given.at : CM.now();
+    if (!given && planned) CM.noteDelay(cam, now - planned);
     const rec = {
       id: U.uid('rec'), cameraId: cam.id, planned: planned || now, taken: now,
       result: 'ok', file: null, lastModified: null, reason: null, alertTypes: [], diffs: {},
     };
+    if (given) rec.catchup = true;
     const raised = [];
     try {
       let picked = null;
-      try {
+      if (given) picked = given.file;
+      else try {
         picked = await pickFromFolder(cam);
       } catch (e) {
         rec.result = 'fail';
@@ -501,9 +509,119 @@
     } finally {
       r.busy = false;
     }
+    if (given) {
+      // さかのぼりでは1件ずつ知らせず、終わってからまとめて知らせる
+      if (given.raised) given.raised.push(...raised);
+      return rec;
+    }
     CM.emit('change');
     if (!CM.silent) raised.forEach((al) => CM.notify(al));
     return rec;
+  };
+
+  /* ---------- 閉じていた間・遅れていた間の写真をさかのぼって調べる ---------- */
+  /* フォルダの写真を、古い順に並べて返す。key は並べる基準の時刻 */
+  async function listFolder(cam) {
+    const dir = await cameraDir(cam);
+    const out = [];
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind !== 'file' || !U.isImageName(name)) continue;
+      const file = await h.getFile();
+      const key = cam.pick === 'filename' ? U.parseFilenameDate(name, cam.nameFormat) : file.lastModified;
+      if (key == null) continue;
+      out.push({ name: name, lastModified: file.lastModified, file: file, key: key });
+    }
+    return out.sort((a, b) => a.key - b.key || (a.name < b.name ? -1 : 1));
+  }
+
+  /* 最後に記録した写真。今日・昨日になければ、残っている記録を新しい日から探す */
+  async function lastRecorded(cam) {
+    const r = CM.runtime(cam.id);
+    if (r.lastFile) return r.lastFile;
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')).sort().reverse(); } catch (e) { days = []; }
+    for (const d of days.slice(0, 60)) {
+      await CM.loadDay(d);
+      const hit = CM.recordsFor(cam.id, d).filter((x) => x.file).sort((a, b) => b.taken - a.taken)[0];
+      if (hit) return { name: hit.file, lastModified: hit.lastModified };
+    }
+    return null;
+  }
+
+  /* 1台ぶん。前に記録した写真より新しい写真を古い順に全部調べ、記録とアラートを付ける */
+  CM.catchUp = async function (cam, why) {
+    const n = CM.settings.numbers;
+    const max = Math.max(0, Math.floor(Number(n.catchupMax) || 0));
+    const r = CM.runtime(cam.id);
+    if (!max || !cam.enabled || r.busy || r.catching || !CM.backend || !CM.sourceOk) return null;
+    r.catching = true;
+    try {
+      const last = await lastRecorded(cam);
+      if (!last) return null; // まだ1枚も記録していないカメラは、今からふつうに始める
+      let metas;
+      try { metas = await listFolder(cam); } catch (e) { return null; }
+      const lastKey = cam.pick === 'filename' ? U.parseFilenameDate(last.name, cam.nameFormat) : last.lastModified;
+      const keep = n.recordDays > 0 ? CM.now() - n.recordDays * 86400000 : -Infinity;
+      let list = metas.filter((m) => (lastKey == null || m.key > lastKey) && m.name !== last.name && m.lastModified >= keep);
+      // もう記録した写真は調べ直さない
+      const done = new Set();
+      for (const d of new Set(list.map((m) => U.ymd(new Date(m.lastModified))))) {
+        await CM.loadDay(d);
+        CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) done.add(x.file); });
+      }
+      list = list.filter((m) => !done.has(m.name));
+      const found = list.length;
+      if (!found) return null;
+      if (list.length > max) list = list.slice(-max);
+      if (!r.lastFile) r.lastFile = last;
+      const raised = [];
+      for (const m of list) {
+        await CM.capture(cam, m.lastModified, { file: m, at: m.lastModified, raised: raised });
+      }
+      return { cameraId: cam.id, name: cam.name, why: why, found: found, checked: list.length, skipped: found - list.length, alerts: raised, from: list[0].lastModified, to: list[list.length - 1].lastModified };
+    } finally {
+      r.catching = false;
+    }
+  };
+
+  /* 全部のカメラ。終わったら、まとめのお知らせを1つ出す */
+  CM.catchUpAll = async function (why, cams) {
+    const results = [];
+    for (const cam of cams || CM.settings.cameras) {
+      try {
+        const res = await CM.catchUp(cam, why);
+        if (res) results.push(res);
+      } catch (e) { console.error('さかのぼって調べられません', cam.name, e); }
+    }
+    if (!results.length) return null;
+    const sum = {
+      id: U.uid('nt'), kind: 'catchup', why: why, at: Date.now(), cams: results,
+      checked: results.reduce((s, x) => s + x.checked, 0),
+      skipped: results.reduce((s, x) => s + x.skipped, 0),
+      alerts: results.reduce((s, x) => s.concat(x.alerts), []),
+    };
+    CM.notices = CM.notices.filter((x) => x.kind !== 'catchup' || x.why !== why);
+    CM.notices.push(sum);
+    CM.emit('change');
+    if (!CM.silent && sum.alerts.length) CM.notifySummary(sum);
+    return sum;
+  };
+
+  /* 予定の時刻からどれだけ遅れて確認したかを覚える。設定の秒数より遅れたらお知らせを出す */
+  CM.notices = [];
+  CM.lag = null;
+  CM.noteDelay = function (cam, ms) {
+    const lim = Math.max(1, Number(CM.settings.numbers.lateSec) || 90) * 1000;
+    if (!(ms > lim)) return;
+    if (!CM.lag) CM.lag = { since: Date.now(), maxMs: 0, cams: {} };
+    CM.lag.maxMs = Math.max(CM.lag.maxMs, ms);
+    CM.lag.cams[cam.id] = Math.max(CM.lag.cams[cam.id] || 0, ms);
+    CM.lag.last = Date.now();
+  };
+  CM.dismissNotice = function (id) {
+    if (id === 'lag') CM.lag = null;
+    else CM.notices = CM.notices.filter((x) => x.id !== id);
+    CM.emit('change');
   };
 
   /* 失敗の理由の文。新しい写真がないときは、何回続いたかを添える */
@@ -615,16 +733,25 @@
   CM.tick = async function () {
     if (!CM.backend || !CM.sourceOk) return;
     const now = Date.now();
+    // 前の確認からの間。裏のタブやスリープで、5秒ごとのはずが大きく空くことがある
+    const gap = CM.lastTickAt ? now - CM.lastTickAt : 0;
+    CM.lastTickAt = now;
+    const late = [];
     for (const cam of CM.settings.cameras) {
       if (!cam.enabled) continue;
       const r = CM.runtime(cam.id);
+      if (r.catching) continue;
       if (!r.nextDue) { r.nextDue = U.nextSlot(now, cam.interval); continue; }
       if (now >= r.nextDue) {
         const planned = r.nextDue;
         r.nextDue = U.nextSlot(now, cam.interval);
+        // 予定を2回以上飛ばすほど遅れたときは、その間の写真をさかのぼって調べる
+        if (now - planned >= Math.max(1, cam.interval) * 60000) { CM.noteDelay(cam, now - planned); late.push(cam); continue; }
         CM.capture(cam, planned).catch((e) => console.error(e));
       }
     }
+    if (late.length) CM.catchUpAll('late', late).catch((e) => console.error(e));
+    if (gap > 60000) CM.emit('change');
     if (!CM.lastCleanupDay || CM.lastCleanupDay !== U.ymd(new Date(now))) {
       CM.lastCleanupDay = U.ymd(new Date(now));
       CM.cleanup().catch((e) => console.error(e));
@@ -695,6 +822,12 @@
           : !!(nt.all.on && nt[k].on);
     });
     return out;
+  };
+
+  /* さかのぼって見つかったアラートは、いちばん新しい1件だけ、いつもの知らせ方で知らせる(件数は画面の帯に出す) */
+  CM.notifySummary = function (sum) {
+    const newest = sum.alerts.slice().sort((a, b) => b.at - a.at)[0];
+    if (newest) CM.notify(newest);
   };
 
   CM.notify = function (al, only) {

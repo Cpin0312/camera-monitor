@@ -96,6 +96,69 @@ async function demoRun() {
   await sleep(1500);
   check($$(w, '.cam-item').length === 5, 'カメラが5台並ぶ');
   {
+    // 開いたとき、前の記録より後にフォルダへ増えた写真を古い順にさかのぼって調べる
+    for (let i = 0; i < 100 && !(w.CM.notices || []).some((x) => x.kind === 'catchup'); i++) await sleep(200);
+    await sleep(400);
+    const nt = (w.CM.notices || []).find((x) => x.kind === 'catchup');
+    check(!!nt && nt.why === 'open' && nt.checked > 0, 'さかのぼって調べた: ' + (nt && nt.checked) + '枚');
+    const cu = [];
+    for (const d of w.CM.days.values()) for (const r of d) if (r.catchup) cu.push(r);
+    check(cu.length === (nt && nt.checked) && cu.every((r) => r.file && r.taken === r.lastModified), 'さかのぼった写真ごとに、写真の時刻で記録が付く: ' + cu.length);
+    const c1 = cu.filter((r) => r.cameraId === 'demo_cam1');
+    check(c1.length > 1 && c1.every((r, i) => i === 0 || r.taken > c1[i - 1].taken), '古い順に調べる');
+    check(/閉じていた間に増えた写真 \d+枚をさかのぼって調べました/.test(text(w, '#banners')), '画面の上にまとめのお知らせ: ' + text(w, '[data-notice]').slice(0, 80));
+    // 2回目は、もう調べた写真をもう一度は調べない
+    const again = await w.CM.catchUpAll('open');
+    check(!again || again.checked <= 5, 'もう一度開いても同じ写真は調べ直さない: ' + (again ? again.checked : 0));
+    // 最大枚数を超えた分は調べず、その数を知らせる
+    const cam = w.CM.camera('demo_cam1');
+    const r = w.CM.runtime(cam.id);
+    const keep = r.lastFile;
+    const recs = w.CM.recordsFor(cam.id, w.CMUtil.ymd(new Date()));
+    const older = recs.filter((x) => x.file && !x.catchup).sort((a, b) => b.taken - a.taken)[0];
+    r.lastFile = { name: older.file, lastModified: older.lastModified };
+    // もう記録した写真は調べ直さないので、試しにこのカメラのさかのぼり記録を外してから数える
+    const dayArr = w.CM.days.get(w.CMUtil.ymd(new Date()));
+    const removed = dayArr.filter((x) => x.cameraId === cam.id && x.catchup);
+    removed.forEach((x) => dayArr.splice(dayArr.indexOf(x), 1));
+    w.CM.settings.numbers.catchupMax = 2;
+    const lim = await w.CM.catchUp(cam, 'open');
+    w.CM.settings.numbers.catchupMax = 300;
+    check(lim && lim.checked === 2 && lim.skipped > 0, '最大枚数までにして、残りの枚数を数える: ' + (lim && lim.checked + '枚・残り' + lim.skipped));
+    r.lastFile = keep;
+    // 閉じるボタンで消える
+    const id = nt && nt.id;
+    w.CM.notices.filter((x) => x.id !== id).forEach((x) => w.CM.dismissNotice(x.id));
+    await sleep(300);
+    const closeBtn = $(w, '[data-notice="' + id + '"] [data-act="notice-close"]');
+    click(w, closeBtn, 'お知らせを閉じる'); await sleep(300);
+    check(!$(w, '[data-notice="' + id + '"]'), '閉じるでお知らせが消える');
+    // 予定より大きく遅れたとき(裏のタブやスリープ)は、遅れのお知らせを出す
+    w.CM.noteDelay(cam, 5 * 60000);
+    w.CM.emit('change'); await sleep(400);
+    check(/確認が予定より最大 5分 遅れました/.test(text(w, '[data-notice="lag"]')), '遅れのお知らせ: ' + text(w, '[data-notice="lag"]').slice(0, 40));
+    click(w, $(w, '[data-notice="lag"] [data-act="notice-close"]'), '遅れのお知らせを閉じる'); await sleep(300);
+    check(!$(w, '[data-notice="lag"]') && !w.CM.lag, '閉じると消える');
+    w.CM.noteDelay(cam, 30000);
+    check(!w.CM.lag, '設定の秒数(90秒)より短い遅れでは出さない');
+    // タブが裏にあるときは、タブの見出しで知らせる
+    Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => true });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    check(/^【裏で動作中/.test(w.document.title), '裏にあるときはタブの見出しが変わる: ' + w.document.title);
+    Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    check(w.document.title === w.CM.settings.appName, '前に戻ると見出しも戻る');
+    // 予定を飛ばすほど遅れたカメラは、ふつうの取得ではなく、その間をさかのぼって調べる
+    const before = w.CM.notices.length;
+    r.nextDue = Date.now() - 3 * cam.interval * 60000;
+    await w.CM.tick();
+    for (let i = 0; i < 30 && w.CM.notices.length === before && !w.CM.lag; i++) await sleep(100);
+    check(!!w.CM.lag, '大きく遅れた確認は遅れとして数える');
+    w.CM.dismissNotice('lag');
+    w.CM.notices.slice().forEach((x) => w.CM.dismissNotice(x.id));
+    await sleep(300);
+  }
+  {
     // 上の帯: 最新3件のアラートを1件ずつ順に出す
     const latest = w.CM.alerts.slice().sort((a, b) => b.at - a.at).slice(0, 3).map((a) => a.id);
     const tk = $(w, '#alertTicker [data-tick-alert]');

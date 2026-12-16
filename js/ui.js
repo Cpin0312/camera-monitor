@@ -318,7 +318,7 @@
   /* ---------- 上の帯・注意の帯・左の列・タブ ---------- */
   function renderHeader() {
     $('#appName').textContent = CM.settings.appName;
-    document.title = CM.settings.appName;
+    document.title = titleText();
     const label = CM.backend ? '記録の保存先: ' + CM.backend.label : '記録の保存先: 未接続';
     $('#storeLabel').textContent = label;
     $('#storeLabel').title = label;
@@ -338,12 +338,48 @@
       } else if (!CM.setupDoneAt()) {
         out.push('<div class="banner">このPCの初期設定が終わっていません。PCごとに必要な準備(フォルダ作りや指定など)をまとめて行えます。<button class="primary" data-act="setup">初期設定を開く</button></div>');
       }
-      out.push('<div class="banner hidden" id="closedNote"></div>');
       if (tickerCount() > 0 && CM.alerts.length) out.push('<div class="banner ticker-b">' + tickerHtml() + '</div>');
     }
+    out.push(...noticeHtml());
     $('#banners').innerHTML = out.join('');
     tickRender();
   }
+
+  /* ---- さかのぼって調べたこと、確認が遅れたことのお知らせ ---- */
+  function durText(ms) {
+    const m = Math.round(ms / 60000);
+    if (m < 1) return Math.round(ms / 1000) + '秒';
+    if (m < 60) return m + '分';
+    return Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '');
+  }
+  function noticeHtml() {
+    const out = [];
+    for (const nt of CM.notices || []) {
+      if (nt.kind !== 'catchup') continue;
+      const head = nt.why === 'late' ? '確認が遅れていた間の写真' : '閉じていた間に増えた写真';
+      const per = nt.cams.map((c) => esc(c.name) + ' ' + c.checked + '枚').join('、');
+      const from = Math.min(...nt.cams.map((c) => c.from)), to = Math.max(...nt.cams.map((c) => c.to));
+      const al = nt.alerts.length;
+      out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + head + ' ' + nt.checked + '枚をさかのぼって調べました(' + per + '、' + U.fmtDateTime(from) + '〜' + U.hm(new Date(to)) + ')。' +
+        (al ? '<b>アラートが ' + al + ' 件ありました。</b>' : 'アラートはありませんでした。') +
+        (nt.skipped ? 'ほかに古い写真が ' + nt.skipped + ' 枚ありましたが、多すぎるため調べていません(設定の「さかのぼって調べる最大枚数」で変えられます)。' : '') + '</span>' +
+        (al ? '<button class="primary" data-act="notice-alerts" data-nt="' + esc(nt.id) + '">アラートを見る</button>' : '') +
+        '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
+    }
+    if (CM.lag) {
+      out.push('<div class="banner notice lag" data-notice="lag"><span class="grow"><b>確認が予定より最大 ' + durText(CM.lag.maxMs) + ' 遅れました。</b>' +
+        'この画面が裏にあった、ほかのウィンドウに隠れていた、またはPCがスリープしていた可能性があります。遅れた間の写真はさかのぼって調べます。' +
+        '間隔どおりに動かすには、この画面を前に出したままにしてください。</span><button data-act="notice-close" data-nt="lag">閉じる</button></div>');
+    }
+    return out;
+  }
+  ui.durText = durText;
+
+  /* タブが裏にあるときは、タブの見出しで知らせる(ブラウザが確認の回数を減らすことがあるため) */
+  function titleText() {
+    return (document.hidden ? '【裏で動作中・確認が遅れることがあります】' : '') + CM.settings.appName;
+  }
+  document.addEventListener('visibilitychange', () => { document.title = titleText(); if (!document.hidden) renderBanners(); });
 
   /* ---- 上の帯: 最新のアラートを1件ずつ、数秒ごとに替えて出す(終わったら最初に戻る) ---- */
   const tick = { i: 0, timer: null, shownId: null };
@@ -436,8 +472,11 @@
     const all = CM.recordsFor(cam.id, ui.day).slice().sort((a, b) => b.taken - a.taken);
     // 取得失敗は写真がないので、時系列の枠や大きな写真には出さない(タイムラインの目盛り・撮影状況・アラートには残る)
     const recs = all.filter((r) => r.result !== 'fail');
-    let rec = recs.find((r) => r.id === ui.recId) || recs[0] || null;
+    // いちばん新しい写真を見ていたときは、新しい写真が増えたらそれに替える(古い写真を選んでいるときはそのまま)
+    const following = !ui.recId || (ui.recLatestId === ui.recId && ui.recLatestCam === cam.id && ui.recLatestDay === ui.day);
+    let rec = (following ? recs[0] : recs.find((r) => r.id === ui.recId)) || recs[0] || null;
     if (rec) ui.recId = rec.id;
+    ui.recLatestId = recs[0] ? recs[0].id : null; ui.recLatestCam = cam.id; ui.recLatestDay = ui.day;
     const idx = rec ? recs.indexOf(rec) : -1;
     const st = CM.cameraState(cam);
     const n = CM.settings.numbers;
@@ -909,6 +948,8 @@
       numRow('timelineMin', 'タイムラインの1目盛り', '分', 5, 1440) +
       textRow('liveSplits', 'ライブの分割数の選択肢', 'カンマ区切り') +
       numRow('toastSeconds', '画面の知らせを消すまでの秒数', '秒', 1, 600) +
+      numRow('catchupMax', 'さかのぼって調べる最大枚数(開き直したとき)', '枚(カメラごと、0は調べない)', 0, 100000) +
+      numRow('lateSec', '「確認が遅れました」と出すまでの遅れ', '秒', 10, 86400) +
       '</div></div>' +
       // 書き出し
       '<div class="panel wide"><h3>設定の書き出しと読み込み</h3><div class="row"><button data-act="export-settings">設定をファイルに書き出す</button>' +
@@ -1869,6 +1910,15 @@
       const a = act.dataset.act;
       try {
         if (a === 'reconnect') await CM.reconnect();
+        if (a === 'notice-close') CM.dismissNotice(act.dataset.nt);
+        if (a === 'notice-alerts') {
+          const nt = (CM.notices || []).find((x) => x.id === act.dataset.nt);
+          const newest = nt && nt.alerts.slice().sort((x, y) => y.at - x.at)[0];
+          if (newest) ui.alertSel = newest.id;
+          ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = '';
+          CM.dismissNotice(act.dataset.nt);
+          setTab('alert');
+        }
         if (a === 'source') { await CM.chooseSourceFolder(); toast('親フォルダ「' + CM.sourceRoot.name + '」を選びました', 'info'); render(); }
         if (a === 'addcam') guardSource(() => cameraModal(null));
         if (a === 'setup') setupModal();

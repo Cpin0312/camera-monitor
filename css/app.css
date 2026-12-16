@@ -190,6 +190,9 @@ a { color: #8cb8ff; }
 a.btn { display: inline-block; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; color: var(--text); text-decoration: none; }
 a.btn:hover { border-color: var(--blue); }
 .banner.demo { background: #13284d; color: #cfe0ff; border-color: #24457e; }
+.banner.notice { background: #102a3a; color: #d6ecff; border-color: #1f4d6b; }
+.banner.notice.lag { background: #3a2a0c; color: #ffe0a3; border-color: #6b4f16; }
+.banner .grow { flex: 1; }
 .banner.ticker-b { background: #101c33; color: var(--text); border-color: var(--line); }
 .banner .demo-tag { flex: none; padding: 1px 8px; border-radius: 4px; background: #24457e; color: #fff; font-size: 12px; font-weight: 600; cursor: help; }
 .ticker { min-width: 0; overflow: hidden; }
