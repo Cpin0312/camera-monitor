@@ -1,0 +1,692 @@
+/* カメラ監視(定期撮影) - 取得・記録・アラート判定・知らせ方
+ * 写真の元のフォルダは読むだけ。消したり書き換えたりしない。
+ */
+(function (root) {
+  'use strict';
+  const U = root.CMUtil;
+  const S = root.CMSettings;
+  const ST = root.CMStorage;
+
+  const GW = 96; // 比べるときの小さな画像の幅
+  const GH = 72; // 同じく高さ
+
+  const CM = {
+    settings: S.defaultSettings(),
+    backend: null,        // 記録の保存先
+    backendKind: 'browser',
+    needRecordPermission: false,
+    sourceRoot: null,     // 写真を読む親フォルダ
+    sourceOk: false,
+    needSourcePermission: false,
+    days: new Map(),      // 'YYYY-MM-DD' -> 撮影記録の配列
+    alerts: [],           // 読み込んだアラートすべて
+    rt: {},               // カメラごとの動いている状態
+    baselineGray: {},
+    user: localStorage.getItem('cm.user') || '',
+    listeners: {},
+    timer: null,
+    started: false,
+    silent: false,        // 真の間は知らせない(デモの過去の記録を作るとき)
+    now: () => Date.now(),
+  };
+
+  /* ---------- 小さな知らせの仕組み ---------- */
+  CM.on = function (ev, fn) { (CM.listeners[ev] = CM.listeners[ev] || []).push(fn); };
+  CM.emit = function (ev, data) { (CM.listeners[ev] || []).forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } }); };
+
+  CM.camera = (id) => CM.settings.cameras.find((c) => c.id === id) || null;
+  CM.area = (id) => CM.settings.areas.find((a) => a.id === id) || null;
+  CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
+  CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: id }).name;
+  CM.runtime = function (id) {
+    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, failStreak: 0, lastNotified: {}, busy: false, last: null };
+    return CM.rt[id];
+  };
+  CM.setUser = function (name) { CM.user = name; localStorage.setItem('cm.user', name); CM.emit('change'); };
+
+  /* ---------- 起動と保存先 ---------- */
+  CM.init = async function () {
+    if (root.CMDemo && root.CMDemo.active) {
+      await root.CMDemo.start(CM);
+      CM.startScheduler();
+      CM.emit('change');
+      return;
+    }
+    CM.backendKind = (await ST.meta.get('storage')) || 'browser';
+    if (CM.backendKind === 'folder') {
+      const h = await ST.meta.get('recordDir');
+      if (h && (await ST.ensurePermission(h, 'readwrite', false))) {
+        CM.backend = ST.folderBackend(h);
+      } else {
+        CM.backend = null;
+        CM.needRecordPermission = !!h;
+        if (!h) { CM.backendKind = 'browser'; CM.backend = ST.browserBackend(); }
+      }
+    } else {
+      CM.backend = ST.browserBackend();
+    }
+    const src = await ST.meta.get('sourceDir');
+    if (src) {
+      CM.sourceRoot = src;
+      CM.sourceOk = await ST.ensurePermission(src, 'read', false);
+      CM.needSourcePermission = !CM.sourceOk;
+    }
+    if (CM.backend) await CM.loadAll();
+    CM.startScheduler();
+    CM.emit('change');
+  };
+
+  /* ボタンを押したときに、もう一度フォルダの使用を許可してもらう */
+  CM.reconnect = async function () {
+    if (CM.needRecordPermission) {
+      const h = await ST.meta.get('recordDir');
+      if (h && (await ST.ensurePermission(h, 'readwrite', true))) {
+        CM.backend = ST.folderBackend(h);
+        CM.needRecordPermission = false;
+        await CM.loadAll();
+      }
+    }
+    if (CM.needSourcePermission && CM.sourceRoot) {
+      CM.sourceOk = await ST.ensurePermission(CM.sourceRoot, 'read', true);
+      CM.needSourcePermission = !CM.sourceOk;
+    }
+    CM.emit('change');
+  };
+
+  CM.chooseSourceFolder = async function () {
+    const h = await root.showDirectoryPicker({ id: 'cm-source', mode: 'read' });
+    try { await ST.meta.set('sourceDir', h); } catch (e) { console.warn('フォルダの場所を覚えられませんでした', e); }
+    CM.sourceRoot = h;
+    CM.sourceOk = true;
+    CM.needSourcePermission = false;
+    Object.values(CM.rt).forEach((r) => { r.nextDue = null; });
+    CM.emit('change');
+    return h;
+  };
+
+  /* 記録の保存先を変える。今の記録は新しい保存先へ写す */
+  CM.setStorage = async function (kind) {
+    let next;
+    if (kind === 'folder') {
+      const h = await root.showDirectoryPicker({ id: 'cm-records', mode: 'readwrite' });
+      next = ST.folderBackend(h);
+      await ST.meta.set('recordDir', h);
+    } else {
+      next = ST.browserBackend();
+    }
+    if (CM.backend) await copyAll(CM.backend, next);
+    await ST.meta.set('storage', kind);
+    CM.backendKind = kind;
+    CM.backend = next;
+    CM.needRecordPermission = false;
+    await CM.loadAll();
+    CM.emit('change');
+  };
+
+  async function copyAll(from, to) {
+    const txt = await from.readText('settings.json');
+    if (txt) await to.writeText('settings.json', txt);
+    for (const dir of ['records', 'alerts']) {
+      for (const name of await from.list(dir)) {
+        const t = await from.readText(dir + '/' + name);
+        if (t != null) await to.writeText(dir + '/' + name, t);
+      }
+    }
+    for (const name of await from.list('baseline')) {
+      const b = await from.readBlob('baseline/' + name);
+      if (b) await to.writeBlob('baseline/' + name, b);
+    }
+  }
+
+  CM.loadAll = async function () {
+    const txt = await CM.backend.readText('settings.json');
+    let raw = null;
+    if (txt) { try { raw = JSON.parse(txt); } catch (e) { console.warn('settings.json を読めません', e); } }
+    CM.settings = S.normalize(raw);
+    if (!txt) await CM.saveSettings();
+    if (!CM.user || CM.settings.users.indexOf(CM.user) < 0) CM.user = CM.settings.users[0];
+    CM.days = new Map();
+    CM.alerts = [];
+    for (const name of (await CM.backend.list('alerts')).sort()) {
+      try {
+        const arr = JSON.parse(await CM.backend.readText('alerts/' + name));
+        if (Array.isArray(arr)) CM.alerts.push(...arr);
+      } catch (e) { console.warn('アラートの記録を読めません', name, e); }
+    }
+    CM.alerts.sort((a, b) => b.at - a.at);
+    CM.baselineGray = {};
+    CM.rt = {};
+    const today = new Date();
+    const yesterday = new Date(today.getTime() - 86400000);
+    await CM.loadDay(U.ymd(yesterday));
+    await CM.loadDay(U.ymd(today));
+    for (const cam of CM.settings.cameras) {
+      const r = CM.runtime(cam.id);
+      const recs = CM.recordsFor(cam.id, U.ymd(today)).concat(CM.recordsFor(cam.id, U.ymd(yesterday)));
+      const lastOk = recs.filter((x) => x.file).sort((a, b) => b.taken - a.taken)[0];
+      if (lastOk) r.lastFile = { name: lastOk.file, lastModified: lastOk.lastModified };
+      r.last = recs.sort((a, b) => b.taken - a.taken)[0] || null;
+    }
+    await CM.cleanup();
+  };
+
+  CM.saveSettings = async function () {
+    if (!CM.backend) return;
+    await CM.backend.writeText('settings.json', JSON.stringify(CM.settings, null, 2));
+  };
+
+  /* 設定を入れ替えて保存する(設定タブの「保存」) */
+  CM.applySettings = async function (next) {
+    const old = CM.settings;
+    CM.settings = S.normalize(next);
+    for (const cam of CM.settings.cameras) {
+      const o = old.cameras.find((c) => c.id === cam.id);
+      if (!o || o.interval !== cam.interval || o.enabled !== cam.enabled || o.folder !== cam.folder) CM.runtime(cam.id).nextDue = null;
+    }
+    if (CM.settings.users.indexOf(CM.user) < 0) CM.setUser(CM.settings.users[0]);
+    await CM.saveSettings();
+    CM.emit('change');
+  };
+
+  /* ---------- 撮影記録 ---------- */
+  CM.loadDay = async function (day) {
+    if (CM.days.has(day)) return CM.days.get(day);
+    let arr = [];
+    if (CM.backend) {
+      const t = await CM.backend.readText('records/' + day + '.json');
+      if (t) { try { arr = JSON.parse(t) || []; } catch (e) { console.warn('撮影記録を読めません', day, e); } }
+    }
+    CM.days.set(day, arr);
+    return arr;
+  };
+
+  CM.recordsFor = function (camId, day) {
+    return (CM.days.get(day) || []).filter((r) => r.cameraId === camId);
+  };
+
+  async function saveDay(day) {
+    await CM.backend.writeText('records/' + day + '.json', JSON.stringify(CM.days.get(day) || []));
+  }
+
+  /* 期間の撮影記録を集める。from, to は 'YYYY-MM-DD' */
+  CM.queryRecords = async function (from, to, camId, result) {
+    const names = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')).filter((d) => d >= from && d <= to).sort();
+    const out = [];
+    for (const d of names) {
+      for (const r of await CM.loadDay(d)) {
+        if (camId && r.cameraId !== camId) continue;
+        if (result && !matchResult(r, result)) continue;
+        out.push(r);
+      }
+    }
+    return out.sort((a, b) => b.taken - a.taken);
+  };
+
+  function matchResult(r, result) {
+    if (result === 'ok' || result === 'fail') return r.result === result;
+    if (result === 'alert') return r.result === 'alert';
+    return (r.alertTypes || []).indexOf(result) >= 0; // アラートの種類
+  }
+
+  /* 保存期間を過ぎた記録を消す。元のフォルダの写真は消さない */
+  CM.cleanup = async function () {
+    const n = CM.settings.numbers;
+    if (n.recordDays > 0) {
+      const limit = U.ymd(new Date(Date.now() - n.recordDays * 86400000));
+      for (const name of await CM.backend.list('records')) {
+        const d = name.replace(/\.json$/, '');
+        if (d < limit) { await CM.backend.remove('records/' + name); CM.days.delete(d); }
+      }
+    }
+    if (n.alertDays > 0) {
+      const limit = Date.now() - n.alertDays * 86400000;
+      const before = CM.alerts.length;
+      CM.alerts = CM.alerts.filter((a) => a.at >= limit);
+      if (CM.alerts.length !== before) {
+        for (const name of await CM.backend.list('alerts')) await CM.backend.remove('alerts/' + name);
+        const months = new Set(CM.alerts.map((a) => U.ym(new Date(a.at))));
+        for (const m of months) await saveMonth(m);
+      }
+    }
+  };
+
+  /* ---------- 写真の元のフォルダを読む ---------- */
+  async function cameraDir(cam) {
+    if (!CM.sourceRoot || !CM.sourceOk) throw new Error('写真のフォルダが選ばれていません');
+    return ST.walkDir(CM.sourceRoot, (cam.folder || '').split('/'), false);
+  }
+
+  /* フォルダの写真から、カメラの設定どおりに1枚選ぶ */
+  async function pickFromFolder(cam) {
+    const dir = await cameraDir(cam);
+    const list = [];
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind !== 'file' || !U.isImageName(name)) continue;
+      list.push({ name: name, handle: h });
+    }
+    if (cam.pick === 'filename') {
+      const best = U.pickImage(list.map((x) => ({ name: x.name, handle: x.handle })), 'filename', cam.nameFormat);
+      if (!best) return null;
+      const file = await best.file.handle.getFile();
+      return { name: file.name, lastModified: file.lastModified, file: file };
+    }
+    const metas = [];
+    for (const x of list) {
+      const file = await x.handle.getFile();
+      metas.push({ name: x.name, lastModified: file.lastModified, file: file });
+    }
+    const best = U.pickImage(metas, 'latest');
+    return best ? best.file : null;
+  }
+  CM.pickFromFolder = pickFromFolder;
+
+  /* 記録にあるファイル名の写真を元のフォルダから読む。無ければ null */
+  CM.readSourceFile = async function (cam, name) {
+    try {
+      const dir = await cameraDir(cam);
+      const fh = await dir.getFileHandle(name);
+      return await fh.getFile();
+    } catch (e) {
+      return null;
+    }
+  };
+
+  /* 表示用のURL。開きすぎないように古いものは閉じる */
+  const urlCache = new Map();
+  CM.imageUrl = async function (cam, name) {
+    if (!cam || !name) return null;
+    const key = cam.id + '/' + name;
+    if (urlCache.has(key)) {
+      const v = urlCache.get(key);
+      urlCache.delete(key);
+      urlCache.set(key, v);
+      return v;
+    }
+    const f = await CM.readSourceFile(cam, name);
+    if (!f) return null;
+    const url = URL.createObjectURL(f);
+    urlCache.set(key, url);
+    while (urlCache.size > 300) {
+      const k = urlCache.keys().next().value;
+      URL.revokeObjectURL(urlCache.get(k));
+      urlCache.delete(k);
+    }
+    return url;
+  };
+
+  /* ライブ: いちばん新しい写真を読むだけ。記録はしない */
+  CM.latestForLive = async function (cam) {
+    const f = await pickFromFolder(cam);
+    if (!f) return null;
+    return { name: f.name, time: f.lastModified, url: await CM.imageUrl(cam, f.name) };
+  };
+
+  /* ---------- 比べるための小さな白黒画像 ---------- */
+  async function toGray(blob) {
+    const bmp = await createImageBitmap(blob);
+    const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(GW, GH) : Object.assign(document.createElement('canvas'), { width: GW, height: GH });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, GW, GH);
+    if (bmp.close) bmp.close();
+    const data = ctx.getImageData(0, 0, GW, GH).data;
+    const g = new Uint8Array(GW * GH);
+    for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+      g[j] = (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000;
+    }
+    return g;
+  }
+  CM.toGray = toGray;
+
+  async function baselineGray(cam) {
+    if (CM.baselineGray[cam.id] !== undefined) return CM.baselineGray[cam.id];
+    let g = null;
+    if (cam.baselineFile) {
+      const b = await CM.backend.readBlob('baseline/' + cam.baselineFile);
+      if (b) { try { g = await toGray(b); } catch (e) { g = null; } }
+    }
+    CM.baselineGray[cam.id] = g;
+    return g;
+  }
+
+  CM.baselineUrl = async function (cam) {
+    if (!cam.baselineFile || !CM.backend) return null;
+    const b = await CM.backend.readBlob('baseline/' + cam.baselineFile);
+    return b ? URL.createObjectURL(b) : null;
+  };
+
+  /* いまの写真を基準画像にする。基準画像は記録の保存先にカメラごとに1枚だけ置く */
+  CM.setBaselineFromLatest = async function (cam) {
+    const f = await pickFromFolder(cam);
+    if (!f) throw new Error('フォルダに写真がありません');
+    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+    const name = 'camera' + cam.no + '.' + ext;
+    if (cam.baselineFile && cam.baselineFile !== name) await CM.backend.remove('baseline/' + cam.baselineFile);
+    await CM.backend.writeBlob('baseline/' + name, f.file);
+    cam.baselineFile = name;
+    cam.baselineAt = CM.now();
+    delete CM.baselineGray[cam.id];
+    await CM.saveSettings();
+    CM.emit('change');
+    return name;
+  };
+
+  /* ---------- 取得とアラート判定 ---------- */
+  CM.capture = async function (cam, planned) {
+    const r = CM.runtime(cam.id);
+    if (r.busy || !CM.backend) return null;
+    r.busy = true;
+    const now = CM.now();
+    const rec = {
+      id: U.uid('rec'), cameraId: cam.id, planned: planned || now, taken: now,
+      result: 'ok', file: null, lastModified: null, reason: null, alertTypes: [], diffs: {},
+    };
+    const raised = [];
+    try {
+      let picked = null;
+      try {
+        picked = await pickFromFolder(cam);
+      } catch (e) {
+        rec.result = 'fail';
+        rec.reason = S.FAIL_REASONS.folder;
+      }
+      if (rec.result !== 'fail') {
+        if (!picked || (r.lastFile && r.lastFile.name === picked.name && r.lastFile.lastModified === picked.lastModified)) {
+          rec.result = 'fail';
+          rec.reason = S.FAIL_REASONS.nonew;
+        }
+      }
+      const a = cam.alerts;
+      const n = CM.settings.numbers;
+      if (rec.result === 'fail') {
+        r.failStreak++;
+        if (a.fail.on && r.failStreak >= Math.max(1, n.failCount)) rec.alertTypes.push('fail');
+      } else {
+        r.failStreak = 0;
+        rec.file = picked.name;
+        rec.lastModified = picked.lastModified;
+        let gray = null;
+        try { gray = await toGray(picked.file); } catch (e) { console.warn('写真を読み取れません', picked.name, e); }
+        if (gray) {
+          if (!r.prevGray && r.lastFile) {
+            const pf = await CM.readSourceFile(cam, r.lastFile.name);
+            if (pf) { try { r.prevGray = await toGray(pf); } catch (e) { r.prevGray = null; } }
+          }
+          const th = n.pixelThreshold;
+          if (r.prevGray) {
+            const d = U.diffPercent(gray, r.prevGray, GW, GH, th);
+            rec.diffs.change = round1(d);
+            if (a.change.on && d >= a.change.sens) rec.alertTypes.push('change');
+            if (a.region.rect) {
+              const dr = U.diffPercent(gray, r.prevGray, GW, GH, th, a.region.rect);
+              rec.diffs.region = round1(dr);
+              if (a.region.on && dr != null && dr >= a.region.sens) rec.alertTypes.push('region');
+            }
+          }
+          const bg = await baselineGray(cam);
+          if (bg) {
+            const db = U.diffPercent(gray, bg, GW, GH, th);
+            rec.diffs.baseline = round1(db);
+            if (a.baseline.on && db >= a.baseline.sens) rec.alertTypes.push('baseline');
+          }
+          r.prevGray = gray;
+        }
+        r.lastFile = { name: picked.name, lastModified: picked.lastModified };
+        if (rec.alertTypes.length) rec.result = 'alert';
+      }
+
+      const day = U.ymd(new Date(now));
+      const arr = await CM.loadDay(day);
+      arr.push(rec);
+      await saveDay(day);
+      r.last = rec;
+
+      for (const type of rec.alertTypes) {
+        const lastAt = r.lastNotified[type] || 0;
+        if (now - lastAt < CM.settings.numbers.renotifyMin * 60000) continue; // 再通知までの間は新しく作らない
+        r.lastNotified[type] = now;
+        raised.push(await addAlert(cam, rec, type));
+      }
+    } finally {
+      r.busy = false;
+    }
+    CM.emit('change');
+    if (!CM.silent) raised.forEach((al) => CM.notify(al));
+    return rec;
+  };
+
+  function round1(v) { return v == null ? null : Math.round(v * 10) / 10; }
+
+  function firstOpenStage() {
+    return CM.settings.stages.find((s) => !s.done) || CM.settings.stages[0];
+  }
+
+  async function addAlert(cam, rec, type) {
+    const stage = firstOpenStage();
+    const al = {
+      id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
+      type: type, at: rec.taken, diff: type === 'fail' ? null : rec.diffs[type],
+      reason: type === 'fail' ? rec.reason : null, file: rec.file,
+      rect: type === 'region' ? cam.alerts.region.rect : null,
+      stageId: stage.id,
+      history: [{ at: rec.taken, user: '(自動)', stageId: stage.id, memo: '発生' }],
+    };
+    CM.alerts.unshift(al);
+    await saveMonth(U.ym(new Date(al.at)));
+    return al;
+  }
+
+  async function saveMonth(month) {
+    const arr = CM.alerts.filter((a) => U.ym(new Date(a.at)) === month).sort((a, b) => a.at - b.at);
+    await CM.backend.writeText('alerts/' + month + '.json', JSON.stringify(arr));
+  }
+
+  /* 対応状況を変える。対応した人、日時、メモを履歴に残す */
+  CM.setAlertStage = async function (alertId, stageId, memo) {
+    const al = CM.alerts.find((a) => a.id === alertId);
+    if (!al) return;
+    al.stageId = stageId;
+    al.history.push({ at: Date.now(), user: CM.user || '-', stageId: stageId, memo: memo || '' });
+    await saveMonth(U.ym(new Date(al.at)));
+    CM.emit('change');
+  };
+
+  CM.isOpenAlert = function (al) {
+    const st = CM.stage(al.stageId);
+    return !st || !st.done;
+  };
+  CM.openAlertCount = () => CM.alerts.filter(CM.isOpenAlert).length;
+
+  /* ---------- 定期的な取得 ---------- */
+  CM.startScheduler = function () {
+    if (CM.timer) clearInterval(CM.timer);
+    CM.timer = setInterval(CM.tick, 5000);
+  };
+
+  CM.tick = async function () {
+    if (!CM.backend || !CM.sourceOk) return;
+    const now = Date.now();
+    for (const cam of CM.settings.cameras) {
+      if (!cam.enabled) continue;
+      const r = CM.runtime(cam.id);
+      if (!r.nextDue) { r.nextDue = U.nextSlot(now, cam.interval); continue; }
+      if (now >= r.nextDue) {
+        const planned = r.nextDue;
+        r.nextDue = U.nextSlot(now, cam.interval);
+        CM.capture(cam, planned).catch((e) => console.error(e));
+      }
+    }
+    if (!CM.lastCleanupDay || CM.lastCleanupDay !== U.ymd(new Date(now))) {
+      CM.lastCleanupDay = U.ymd(new Date(now));
+      CM.cleanup().catch((e) => console.error(e));
+    }
+  };
+
+  CM.nextDue = function (cam) {
+    const r = CM.runtime(cam.id);
+    if (!cam.enabled) return null;
+    return r.nextDue || U.nextSlot(Date.now(), cam.interval);
+  };
+
+  /* カメラの状態: ok / alert / fail / paused / none */
+  CM.cameraState = function (cam) {
+    if (!cam.enabled) return 'paused';
+    const last = CM.runtime(cam.id).last;
+    if (!last) return 'none';
+    return last.result;
+  };
+
+  /* ---------- 知らせ方 ---------- */
+  let audioCtx = null;
+  CM.unlockAudio = function () {
+    if (!audioCtx && (root.AudioContext || root.webkitAudioContext)) audioCtx = new (root.AudioContext || root.webkitAudioContext)();
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  };
+
+  function playSound(type, volume) {
+    CM.unlockAudio();
+    if (!audioCtx) return;
+    const patterns = {
+      beep: [[880, 0, 0.35]],
+      chime: [[1047, 0, 0.3], [784, 0.32, 0.5]],
+      alarm: [[988, 0, 0.15], [988, 0.22, 0.15], [988, 0.44, 0.15], [988, 0.66, 0.3]],
+    };
+    const vol = Math.max(0, Math.min(100, volume)) / 100 * 0.5;
+    const t0 = audioCtx.currentTime + 0.02;
+    for (const [freq, start, dur] of patterns[type] || patterns.beep) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, t0 + start);
+      gain.gain.linearRampToValueAtTime(vol, t0 + start + 0.02);
+      gain.gain.linearRampToValueAtTime(0, t0 + start + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0 + start);
+      osc.stop(t0 + start + dur + 0.05);
+    }
+  }
+
+  CM.alertMessage = function (al) {
+    const cam = CM.camera(al.cameraId);
+    let msg = (al.test ? '【テスト】' : '') + (cam ? cam.no + ' ' + cam.name : (al.test ? 'カメラ' : '不明なカメラ')) + ': ' + CM.typeName(al.type);
+    if (al.diff != null) msg += '(差 ' + al.diff + '%)';
+    if (al.reason) msg += '(' + al.reason + ')';
+    return msg;
+  };
+
+  CM.notify = function (al, only) {
+    const nt = CM.settings.notify;
+    const msg = CM.alertMessage(al);
+    const title = CM.settings.appName + ' アラート';
+    const use = (k) => (only ? only === k : nt[k].on);
+    if (use('screen')) CM.emit('toast', { alert: al, message: msg });
+    if (use('sound')) playSound(nt.sound.type, nt.sound.volume);
+    if (use('desktop') && root.Notification) {
+      if (Notification.permission === 'granted') new Notification(title, { body: msg });
+      else if (only && Notification.permission !== 'denied') {
+        Notification.requestPermission().then((p) => { if (p === 'granted') new Notification(title, { body: msg }); });
+      } else if (only) CM.emit('message', 'このブラウザではパソコンの通知が止められています。ブラウザのサイトの設定で許可してください。');
+    } else if (only === 'desktop') {
+      CM.emit('message', 'このブラウザはパソコンの通知に対応していません。');
+    }
+    if (use('mailDraft') && nt.mailDraft.to) {
+      const body = msg + '\n日時: ' + U.fmtDateTime(al.at) + '\n';
+      const a = document.createElement('a');
+      a.href = 'mailto:' + encodeURIComponent(nt.mailDraft.to).replace(/%40/g, '@').replace(/%2C/g, ',') +
+        '?subject=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
+      a.click();
+    }
+    if (use('webhook') && nt.webhook.url) {
+      const cam = CM.camera(al.cameraId);
+      const payload = {
+        text: title + ': ' + msg,
+        camera: cam ? { no: cam.no, name: cam.name } : null,
+        type: al.type, typeName: CM.typeName(al.type), at: new Date(al.at).toISOString(),
+        diff: al.diff, reason: al.reason,
+      };
+      fetch(nt.webhook.url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) })
+        .catch((e) => CM.emit('message', '送信先URLへ送れませんでした: ' + e.message));
+    }
+  };
+
+  /* 設定タブの「テスト」ボタン */
+  CM.testNotify = function (kind) {
+    const nt = CM.settings.notify;
+    if (kind === 'mailDraft' && !nt.mailDraft.to) { CM.emit('message', 'メールの宛先を入れてからテストしてください。'); return; }
+    if (kind === 'webhook' && !nt.webhook.url) { CM.emit('message', '送信先URLを入れてからテストしてください。'); return; }
+    if (kind === 'sound') CM.unlockAudio();
+    const fake = { id: 'test', test: true, cameraId: (CM.settings.cameras[0] || {}).id, type: 'change', at: Date.now(), diff: 12.3, reason: null };
+    CM.notify(fake, kind);
+    if (kind === 'webhook') CM.emit('info', '送信先URLへテストを送りました。届いたかは受け取る側で確かめてください。');
+  };
+
+  /* ---------- 書き出し ---------- */
+  CM.download = function (filename, text, type) {
+    const blob = new Blob(['﻿' + text], { type: type || 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+
+  CM.recordsCsv = function (records) {
+    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%']];
+    for (const r of records) {
+      const cam = CM.camera(r.cameraId) || {};
+      rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), U.fmtDateTime(r.taken), resultName(r.result), r.file || '', r.reason || '',
+        (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'), val(r.diffs, 'baseline'), val(r.diffs, 'region')]);
+    }
+    return U.toCsv(rows);
+  };
+
+  CM.alertsCsv = function (alerts) {
+    const rows = [['発生日時', 'カメラ番号', 'カメラ名', '種類', '差%', '理由', '状態', '対応の履歴']];
+    for (const a of alerts) {
+      const cam = CM.camera(a.cameraId) || {};
+      const st = CM.stage(a.stageId) || {};
+      const hist = a.history.map((h) => U.fmtDateTime(h.at) + ' ' + h.user + ' ' + ((CM.stage(h.stageId) || {}).name || '') + (h.memo ? ' ' + h.memo : '')).join(' | ');
+      rows.push([U.fmtDateTime(a.at), cam.no, cam.name, CM.typeName(a.type), a.diff == null ? '' : a.diff, a.reason || '', st.name || '', hist]);
+    }
+    return U.toCsv(rows);
+  };
+
+  function val(o, k) { return o && o[k] != null ? o[k] : ''; }
+  function resultName(r) { return { ok: '正常', fail: '撮影失敗', alert: 'アラートあり' }[r] || r; }
+  CM.resultName = resultName;
+
+  /* 選んだ画像を、操作しているパソコンの中の別のフォルダへ写す */
+  CM.exportImages = async function (records) {
+    const out = await root.showDirectoryPicker({ id: 'cm-export', mode: 'readwrite' });
+    let ok = 0, missing = 0;
+    for (const r of records) {
+      const cam = CM.camera(r.cameraId);
+      const f = cam && r.file ? await CM.readSourceFile(cam, r.file) : null;
+      if (!f) { missing++; continue; }
+      const safe = (cam.no + '_' + cam.name + '_' + r.file).replace(/[\\/:*?"<>|]/g, '_');
+      const fh = await out.getFileHandle(safe, { create: true });
+      const w = await fh.createWritable();
+      await w.write(f);
+      await w.close();
+      ok++;
+    }
+    return { ok, missing };
+  };
+
+  /* フォルダの中のサブフォルダ(カメラに割り当てる候補) */
+  CM.listSubfolders = async function (path) {
+    if (!CM.sourceRoot || !CM.sourceOk) return [];
+    try {
+      const d = await ST.walkDir(CM.sourceRoot, (path || '').split('/'), false);
+      const out = [];
+      for await (const [name, h] of d.entries()) if (h.kind === 'directory') out.push(name);
+      return out.sort();
+    } catch (e) {
+      return [];
+    }
+  };
+
+  CM.GW = GW;
+  CM.GH = GH;
+  root.CM = CM;
+})(window);

@@ -1,0 +1,64 @@
+// node --test tests/ で動かす
+const test = require('node:test');
+const assert = require('node:assert');
+const U = require('../js/util.js');
+const S = require('../js/settings.js');
+
+test('ファイル名から日時を読む', () => {
+  const t = U.parseFilenameDate('cam1_20261216_093015.jpg', 'YYYYMMDD_HHmmss');
+  assert.strictEqual(t, new Date(2026, 11, 16, 9, 30, 15).getTime());
+  assert.strictEqual(U.parseFilenameDate('2026-12-16 09.30.jpg', 'YYYY-MM-DD HH.mm'), new Date(2026, 11, 16, 9, 30).getTime());
+  assert.strictEqual(U.parseFilenameDate('photo.jpg', 'YYYYMMDD_HHmmss'), null);
+  assert.strictEqual(U.parseFilenameDate('20261340_000000.jpg', 'YYYYMMDD_HHmmss'), null); // 13月はない
+});
+
+test('写真の選び方: 最新とファイル名', () => {
+  const files = [
+    { name: 'a_20261216_090000.jpg', lastModified: 300 },
+    { name: 'b_20261216_100000.jpg', lastModified: 100 },
+    { name: 'note.txt', lastModified: 999 },
+  ];
+  assert.strictEqual(U.pickImage(files, 'latest').file.name, 'a_20261216_090000.jpg');
+  assert.strictEqual(U.pickImage(files, 'filename', 'YYYYMMDD_HHmmss').file.name, 'b_20261216_100000.jpg');
+  assert.strictEqual(U.pickImage([{ name: 'x.txt' }], 'latest'), null);
+});
+
+test('画素の違いの割合と範囲', () => {
+  const w = 10, h = 10;
+  const a = new Uint8Array(100);
+  const b = new Uint8Array(100);
+  for (let i = 0; i < 20; i++) b[i] = 200; // 上の2行が変わる
+  assert.strictEqual(U.diffPercent(a, b, w, h, 25), 20);
+  assert.strictEqual(U.diffPercent(a, b, w, h, 25, { x: 0, y: 0.5, w: 1, h: 0.5 }), 0);
+  assert.strictEqual(U.diffPercent(a, b, w, h, 25, { x: 0, y: 0, w: 1, h: 0.2 }), 100);
+  assert.strictEqual(U.diffPercent(a, new Uint8Array(5), w, h, 25), null);
+});
+
+test('次の取得時刻は0時からの区切り', () => {
+  const base = new Date(2026, 11, 16, 9, 7, 30).getTime();
+  assert.strictEqual(U.nextSlot(base, 15), new Date(2026, 11, 16, 9, 15).getTime());
+  assert.strictEqual(U.nextSlot(new Date(2026, 11, 16, 9, 15).getTime(), 15), new Date(2026, 11, 16, 9, 30).getTime());
+});
+
+test('表示間隔で間引く', () => {
+  const t0 = new Date(2026, 11, 16, 9, 0).getTime();
+  const recs = [0, 5, 10, 31, 45].map((m) => ({ taken: t0 + m * 60000 }));
+  const out = U.thinRecords(recs, 30);
+  assert.deepStrictEqual(out.map((r) => (r.taken - t0) / 60000), [45, 10]);
+  assert.strictEqual(U.thinRecords(recs, 0).length, 5);
+});
+
+test('いちばん悪い結果とCSV', () => {
+  assert.strictEqual(U.worstResult([{ result: 'ok' }, { result: 'fail' }, { result: 'alert' }]), 'fail');
+  assert.strictEqual(U.worstResult([]), null);
+  assert.strictEqual(U.toCsv([['a', 'b,c'], ['"x"', '']]), 'a,"b,c"\r\n"""x""",');
+});
+
+test('設定の補完', () => {
+  const s = S.normalize({ cameras: [{ id: 'c1', no: 3, name: 'X', alerts: { change: { on: true } } }], stages: [{ id: 's', name: 'A', color: '#fff', done: false }] });
+  assert.strictEqual(s.cameras[0].alerts.change.on, true);
+  assert.strictEqual(s.cameras[0].alerts.change.sens, s.numbers.defaultSens);
+  assert.strictEqual(s.cameras[0].alerts.baseline.on, true);
+  assert.ok(s.stages.some((x) => x.done), '対応済の段階がひとつはある');
+  assert.deepStrictEqual(S.listNumbers('0, 30、60 x', [1]), [0, 30, 60]);
+});

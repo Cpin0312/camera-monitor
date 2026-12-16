@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>カメラ監視(定期撮影)</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title">
+      <svg class="i" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span id="appName">カメラ監視</span>
+    </div>
+    <span class="store" id="storeLabel"></span>
+    <div class="spacer"></div>
+    <span class="clock" id="clock"></span>
+    <label>使う人 <select id="userSelect"></select></label>
+  </header>
+  <div id="banners"></div>
+  <div class="layout">
+    <aside class="side">
+      <div class="side-head"><b>撮影元</b><span class="muted" id="camCount"></span></div>
+      <div class="side-filter"><input type="text" id="camFilter" placeholder="名前・番号で絞り込み"></div>
+      <div class="side-list" id="camList"></div>
+      <div class="side-foot"><button id="addCam" class="primary">＋ 追加</button></div>
+    </aside>
+    <main class="main">
+      <nav class="tabs" id="tabs">
+        <button class="tab" data-tab="live">ライブ</button>
+        <button class="tab" data-tab="shoot">定期撮影</button>
+        <button class="tab" data-tab="alert">アラート <span class="badge hidden" id="alertBadge"></span></button>
+        <button class="tab" data-tab="history">履歴</button>
+        <button class="tab" data-tab="settings">設定</button>
+      </nav>
+      <section class="view" id="view"></section>
+    </main>
+  </div>
+  <div id="toasts"></div>
+  <div id="modalRoot"></div>
+  <div id="ctxRoot"></div>
+  <div id="dialogRoot"></div>
+
+  <script src="js/util.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
