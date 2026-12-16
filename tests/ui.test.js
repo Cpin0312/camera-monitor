@@ -280,6 +280,34 @@ async function demoRun() {
     for (let i = 0; i < 40; i++) click(w, $(w, '[data-mz="in"]'), '＋');
     check(text(w, '.mz-v') === '4000%', '40倍まで拡大できる');
     click(w, $(w, '[data-mz="reset"]'), '全体');
+    // 大きな写真の回転(見ている写真だけ)
+    const tf = () => $(w, '.shoot .mainimg > [data-file]').style.transform;
+    click(w, $(w, '[data-mz="rr"]'), '右に回す'); await sleep(50);
+    check(/rotate\(90deg\)/.test(tf()) && $(w, '.shoot .mainimg').classList.contains('rotated'), '右に回すと90°回る: ' + tf());
+    click(w, $(w, '[data-mz="rr"]'), '右に回す'); click(w, $(w, '[data-mz="rr"]'), '右に回す'); click(w, $(w, '[data-mz="rr"]'), '右に回す'); await sleep(50);
+    check(!/rotate/.test(tf()) && !$(w, '.shoot .mainimg').classList.contains('rotated'), '4回回すと元の向き');
+    click(w, $(w, '[data-mz="rl"]'), '左に回す'); await sleep(50);
+    check(/rotate\(270deg\)/.test(tf()), '左に回すと270°(左に90°)');
+    click(w, $(w, '[data-mz="in"]'), '＋'); await sleep(50);
+    check(/scale\(1\.25\)/.test(tf()) && /rotate\(270deg\)/.test(tf()), '回したまま拡大できる: ' + tf());
+    w.CMUI.render && await w.CMUI.render(); await sleep(200);
+    check(/rotate\(270deg\)/.test(tf()), '画面が描き直されても同じ写真なら向きはそのまま');
+    click(w, $(w, '.shoot .nav.r'), '1つ古い写真'); await sleep(400);
+    check(!/rotate/.test(tf()), '別の写真に移ると元の向きに戻る: ' + tf());
+    click(w, $(w, '[data-mz="rr"]'), '右に回す'); click(w, $(w, '[data-mz="reset"]'), '全体'); await sleep(50);
+    check(!tf(), '「全体」で向きも元に戻る');
+    // 記録は写真の時刻で付ける
+    {
+      const cam = w.CM.settings.cameras[0];
+      const ymd = (t) => w.CMUtil ? w.CMUtil.ymd(new Date(t)) : null;
+      const recs = w.CM.recordsFor(cam.id, ymd(Date.now())).filter((x) => x.file && !x.catchup);
+      check(recs.length > 0 && recs.every((x) => x.taken === x.lastModified && x.checked >= x.taken), 'ふだんの記録は写真の更新日時で付き、確認した時刻も残る(' + recs.length + '件)');
+      const fcam = Object.assign({}, cam, { pick: 'filename', nameFormat: 'YYYYMMDD_HHmmss' });
+      const t0 = w.CM.photoTime(fcam, { name: '20261215_081500.jpg', lastModified: Date.now() });
+      check(new Date(t0).getDate() === 15 && new Date(t0).getHours() === 8, 'ファイル名の日時で選ぶカメラは、ファイル名の日時で記録する');
+      const t1 = w.CM.photoTime(cam, { name: 'x.jpg', lastModified: 12345 });
+      check(t1 === 12345, '更新日時で選ぶカメラは、更新日時で記録する');
+    }
   }
   // アラート
   click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(400);
@@ -810,11 +838,37 @@ async function sharedRun() {
   check(!w.CM.sharedRoot && !$(w, '[data-notice="shared"]'), '共有をやめると、このPCだけの設定に戻る');
 }
 
+async function batchRun() {
+  log('== 見回りで増えた写真を1枚ずつ記録');
+  const w = makeDom('?demo');
+  await sleep(1500);
+  const cam = w.CM.settings.cameras.find((c) => c.enabled) || w.CM.settings.cameras[0];
+  const r = w.CM.runtime(cam.id);
+  const ymd = (t) => w.CMUtil.ymd(new Date(t));
+  // 最後の記録のあとに写真が何枚か増えたところ(デモの写真は1分ごと)
+  await w.CM.check(cam, Date.now());
+  const lastKey = r.lastFile.lastModified;
+  const day = ymd(Date.now());
+  const before = new Set(w.CM.recordsFor(cam.id, day).map((x) => x.id));
+  w.CMDemo.clock.offset = Date.now() + 3 * 60000 + 5000;
+  await w.CM.check(cam, Date.now());
+  const added = w.CM.recordsFor(cam.id, ymd(w.CMDemo.clock.offset)).concat(w.CM.recordsFor(cam.id, day)).filter((x) => !before.has(x.id) && x.file);
+  const uniq = Array.from(new Map(added.map((x) => [x.id, x])).values());
+  check(uniq.length >= 2 && uniq.length === r.lastBatch, '1回の見回りで、増えていた写真の数だけ記録ができる: ' + uniq.length + '件');
+  check(uniq.every((x) => x.taken === x.lastModified && x.taken > lastKey && !x.catchup), 'どの記録も写真の時刻で付き、さかのぼり扱いではない');
+  check(new Set(uniq.map((x) => x.file)).size === uniq.length, '同じ写真を二重に記録しない');
+  const n2 = r.lastBatch;
+  const rec = await w.CM.check(cam, Date.now());
+  check(rec && rec.result === 'fail' && /新しい写真/.test(rec.reason || ''), 'もう増えていなければ「新しい写真がない」を1件記録する: ' + (rec && rec.reason));
+  w.CMDemo.clock.offset = null;
+}
+
 (async () => {
   try { await demoRun(); } catch (e) { errors.push('demoRun: ' + e.stack); }
   try { await firstRun(); } catch (e) { errors.push('firstRun: ' + e.stack); }
   try { await ledRun(); } catch (e) { errors.push("ledRun: " + e.stack); }
   try { await sharedRun(); } catch (e) { errors.push('sharedRun: ' + e.stack); }
+  try { await batchRun(); } catch (e) { errors.push('batchRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);

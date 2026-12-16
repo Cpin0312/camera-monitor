@@ -19,6 +19,7 @@
     liveSplit: parseInt(localStorage.getItem('cm.liveSplit') || '4', 10),
     livePage: 0,
     zoom: { s: 1, tx: 0, ty: 0 }, // 定期撮影の大きな写真の拡大(写真を替えても同じ場所を見続ける)
+    rot: { deg: 0, rec: null }, // 定期撮影の大きな写真の回転(見ている写真だけ。別の写真に移ると元に戻る)
     liveTimer: null,
     filter: '',
     closedAreas: new Set(),
@@ -490,6 +491,7 @@
     const following = !ui.recId || (ui.recLatestId === ui.recId && ui.recLatestCam === cam.id && ui.recLatestDay === ui.day);
     let rec = (following ? recs[0] : recs.find((r) => r.id === ui.recId)) || recs[0] || null;
     if (rec) ui.recId = rec.id;
+    if (!rec || ui.rot.rec !== rec.id) ui.rot = { deg: 0, rec: rec ? rec.id : null };
     ui.recLatestId = recs[0] ? recs[0].id : null; ui.recLatestCam = cam.id; ui.recLatestDay = ui.day;
     const idx = rec ? recs.indexOf(rec) : -1;
     const st = CM.cameraState(cam);
@@ -550,7 +552,8 @@
       '<button class="icon nav l" data-step="-1" title="1つ新しい写真(←キー)"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<button class="icon nav r" data-step="1" title="1つ古い写真(→キー)"' + (idx < 0 || idx >= recs.length - 1 ? ' disabled' : '') + '>' + ICON.right + '</button>' +
       (rec && rec.result !== 'fail' ? '<div class="mz" title="写真の上でマウスのホイール: 拡大・縮小 / ドラッグ: 動かす / ダブルクリック: 元の大きさ">' +
-        '<button data-mz="out" title="縮小">−</button><span class="mz-v">100%</span><button data-mz="in" title="拡大">+</button><button data-mz="reset" title="写真全体を出す">全体</button></div>' : '') +
+        '<button data-mz="rl" title="左に90°回す(この写真を見ている間だけ)">⟲</button><button data-mz="rr" title="右に90°回す(この写真を見ている間だけ)">⟳</button><span class="mz-sep"></span>' +
+        '<button data-mz="out" title="縮小">−</button><span class="mz-v">100%</span><button data-mz="in" title="拡大">+</button><button data-mz="reset" title="写真全体を出す(向きも元に戻す)">全体</button></div>' : '') +
       '</div>' +
       '<div class="thumbs-head"><b>時系列</b><span class="muted">' + thinned.length + '枚</span><span class="grow"></span>' +
       '<label>表示間隔 <select id="thumbInterval">' + intervals.map((v) => '<option value="' + v + '"' + (v === ui.thumbInterval ? ' selected' : '') + '>' + (v === 0 ? 'すべて' : v >= 60 && v % 60 === 0 ? (v / 60) + '時間' : v + '分') + '</option>').join('') + '</select></label>' +
@@ -563,7 +566,7 @@
       '</div><div>' +
       '<div class="panel"><h3>撮影状況</h3><div class="kv">' +
       '<div>状態</div><div>' + chip(st) + '</div>' +
-      '<div>最後の取得</div><div>' + (CM.runtime(cam.id).last ? U.fmtDateTime(CM.runtime(cam.id).last.taken) : '-') + '</div>' +
+      '<div>最後の取得</div><div>' + (CM.runtime(cam.id).last ? U.fmtDateTime(CM.runtime(cam.id).last.checked || CM.runtime(cam.id).last.taken) : '-') + '</div>' +
       '<div>次の取得</div><div>' + (next ? U.fmtDateTime(next) : '一時停止中') + '</div>' +
       '<div>取得の間隔</div><div>' + cam.interval + '分</div>' +
       '<div>フォルダ</div><div title="' + esc(cam.folder || '(親フォルダそのもの)') + '">' + esc(cam.folder || '(親フォルダそのもの)') + '</div>' +
@@ -600,7 +603,15 @@
     if (!m) return;
     clampZoom(z, m.box.clientWidth, m.box.clientHeight);
     m.inner.style.transformOrigin = '0 0';
-    m.inner.style.transform = z.s === 1 ? '' : 'translate(' + z.tx + 'px,' + z.ty + 'px) scale(' + z.s + ')';
+    const w = m.box.clientWidth, h = m.box.clientHeight, deg = ui.rot.deg || 0;
+    let t = z.s === 1 ? '' : 'translate(' + z.tx + 'px,' + z.ty + 'px) scale(' + z.s + ')';
+    if (deg) {
+      // 箱の真ん中で回し、横倒しのときは箱に収まるよう縮める(監視範囲の枠も一緒に回る)
+      const k = deg % 180 && w && h ? Math.min(w / h, h / w) : 1;
+      t += (t ? ' ' : '') + 'translate(' + w / 2 + 'px,' + h / 2 + 'px) rotate(' + deg + 'deg) scale(' + k + ') translate(' + (-w / 2) + 'px,' + (-h / 2) + 'px)';
+    }
+    m.inner.style.transform = t;
+    m.box.classList.toggle('rotated', !!deg);
     m.box.classList.toggle('zoomed', z.s > 1);
     const v = m.box.querySelector('.mz-v');
     if (v) v.textContent = Math.round(z.s * 100) + '%';
@@ -882,6 +893,8 @@
       '<div class="detail-img"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file || '') + '"' + ledAttr(r.leds, r.ledChanges) + '>読み込み中…</div></div>' +
       (r.leds && r.leds.length ? ledListHtml(r.leds, r.ledChanges) : '') +
       '<div class="kv"><div>結果</div><div>' + chip(r.result, CM.resultName(r.result)) + '</div><div>ファイル名</div><div>' + esc(r.file || '-') + '</div>' +
+      (r.file ? '<div>写真の時刻</div><div>' + U.fmtDateTime(r.taken) + '</div>' : '') +
+      '<div>確認した時刻</div><div>' + U.fmtDateTime(r.checked || r.taken) + '</div>' +
       '<div>アラート</div><div>' + esc((r.alertTypes || []).map(CM.typeName).join(' / ') || 'なし') + '</div>' +
       '<div>前回との差</div><div>' + val(r.diffs, 'change') + '</div></div>' +
       '<div class="acts"><button data-close>閉じる</button></div>', true);
@@ -1823,11 +1836,11 @@
   async function captureNow(id) {
     const cam = CM.camera(id);
     if (!CM.sourceOk) { toast('先に写真の親フォルダを選んでください', 'fail'); return; }
-    const rec = await CM.capture(cam, Date.now());
+    const rec = await CM.check(cam, Date.now());
     if (!rec) return;
-    if (ui.camId === id) { ui.day = U.ymd(new Date()); ui.recId = rec.id; ui.thumbPage = 0; }
+    if (ui.camId === id) { ui.day = U.ymd(new Date(rec.taken)); ui.recId = rec.id; ui.thumbPage = 0; }
     if (rec.result === 'fail') toast(cam.name + ': 撮影失敗(' + CM.failText(rec) + ')', 'fail', { seconds: 6 });
-    else toast(cam.name + ': 取得しました(' + rec.file + ')', 'info');
+    else { const n = CM.runtime(id).lastBatch || 1; toast(cam.name + ': ' + (n > 1 ? '増えていた写真' + n + '枚を記録しました(最新: ' + rec.file + ')' : '取得しました(' + rec.file + ')'), 'info'); }
     render();
   }
 
@@ -2024,7 +2037,10 @@
       const btn = t.closest('button, [data-rec], [data-seg], [data-alertrow], [data-view]');
       if (!btn) return;
       if (btn.dataset.mz) {
-        if (btn.dataset.mz === 'reset') { ui.zoom = { s: 1, tx: 0, ty: 0 }; applyMainZoom(); } else zoomMainCenter(btn.dataset.mz === 'in' ? 1.25 : 0.8);
+        const mz = btn.dataset.mz;
+        if (mz === 'reset') { ui.zoom = { s: 1, tx: 0, ty: 0 }; ui.rot.deg = 0; applyMainZoom(); }
+        else if (mz === 'rl' || mz === 'rr') { ui.rot.deg = ((ui.rot.deg || 0) + (mz === 'rr' ? 90 : 270)) % 360; applyMainZoom(); }
+        else zoomMainCenter(mz === 'in' ? 1.25 : 0.8);
         return;
       }
       if (btn.dataset.hview) { ui.hist.view = btn.dataset.hview; localStorage.setItem('cm.histView', ui.hist.view); render(); return; }

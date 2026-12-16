@@ -270,7 +270,7 @@
       const recs = CM.recordsFor(cam.id, U.ymd(today)).concat(CM.recordsFor(cam.id, U.ymd(yesterday)));
       const lastOk = recs.filter((x) => x.file).sort((a, b) => b.taken - a.taken)[0];
       if (lastOk) r.lastFile = { name: lastOk.file, lastModified: lastOk.lastModified };
-      r.last = recs.sort((a, b) => b.taken - a.taken)[0] || null;
+      r.last = recs.sort((a, b) => (b.checked || b.taken) - (a.checked || a.taken))[0] || null;
     }
     await CM.cleanup();
   };
@@ -502,17 +502,28 @@
   /* ---------- 取得とアラート判定 ---------- */
   /* given があるときは、その写真で記録する(閉じていた間の写真をさかのぼって調べるとき)。
    * given = { file: {name, lastModified, file}, at: 写真の時刻, raised: 出たアラートを入れる配列 } */
+  /* 写真の時刻。ブラウザは作成日時を読めないので、更新日時(ファイル名の日時で選ぶカメラはその日時)を使う */
+  function photoTime(cam, f) {
+    if (cam.pick === 'filename') {
+      const t = U.parseFilenameDate(f.name, cam.nameFormat);
+      if (t != null) return t;
+    }
+    return f.lastModified;
+  }
+  CM.photoTime = photoTime;
+
   CM.capture = async function (cam, planned, given) {
     const r = CM.runtime(cam.id);
     if (r.busy || !CM.backend) return null;
     r.busy = true;
     const now = given ? given.at : CM.now();
     if (!given && planned) CM.noteDelay(cam, now - planned);
+    const live = !!(given && given.live); // ふだんの見回りで、増えていた写真を1枚ずつ記録するとき
     const rec = {
-      id: U.uid('rec'), cameraId: cam.id, planned: planned || now, taken: now,
+      id: U.uid('rec'), cameraId: cam.id, planned: planned || now, taken: now, checked: given ? CM.now() : now,
       result: 'ok', file: null, lastModified: null, reason: null, alertTypes: [], diffs: {},
     };
-    if (given) rec.catchup = true;
+    if (given && !live) rec.catchup = true;
     const raised = [];
     try {
       let picked = null;
@@ -546,6 +557,7 @@
         delete r.lastNotified.fail; // 次に止まったときは、また回数がそろった時点で知らせる
         rec.file = picked.name;
         rec.lastModified = picked.lastModified;
+        rec.taken = photoTime(cam, picked); // 記録は写真の時刻で付ける(昨日の写真なら昨日の記録)
         let gray = null;
         try { gray = await toGray(picked.file); } catch (e) { console.warn('写真を読み取れません', picked.name, e); }
         if (gray) {
@@ -587,7 +599,7 @@
         if (rec.alertTypes.length) rec.result = 'alert';
       }
 
-      const day = U.ymd(new Date(now));
+      const day = U.ymd(new Date(rec.taken));
       const arr = await CM.loadDay(day);
       arr.push(rec);
       await saveDay(day);
@@ -604,7 +616,7 @@
     } finally {
       r.busy = false;
     }
-    if (given) {
+    if (given && !live) {
       // さかのぼりでは1件ずつ知らせず、終わってからまとめて知らせる
       if (given.raised) given.raised.push(...raised);
       return rec;
@@ -660,7 +672,7 @@
       let list = metas.filter((m) => (lastKey == null || m.key > lastKey) && m.name !== last.name && m.lastModified >= keep);
       // もう記録した写真は調べ直さない
       const done = new Set();
-      for (const d of new Set(list.map((m) => U.ymd(new Date(m.lastModified))))) {
+      for (const d of new Set(list.map((m) => U.ymd(new Date(m.key))))) {
         await CM.loadDay(d);
         CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) done.add(x.file); });
       }
@@ -671,12 +683,48 @@
       if (!r.lastFile) r.lastFile = last;
       const raised = [];
       for (const m of list) {
-        await CM.capture(cam, m.lastModified, { file: m, at: m.lastModified, raised: raised });
+        await CM.capture(cam, m.key, { file: m, at: m.key, raised: raised });
       }
-      return { cameraId: cam.id, name: cam.name, why: why, found: found, checked: list.length, skipped: found - list.length, alerts: raised, from: list[0].lastModified, to: list[list.length - 1].lastModified };
+      return { cameraId: cam.id, name: cam.name, why: why, found: found, checked: list.length, skipped: found - list.length, alerts: raised, from: list[0].key, to: list[list.length - 1].key };
     } finally {
       r.catching = false;
     }
+  };
+
+  /* ふだんの見回り。前に記録した写真より後に増えた写真を、古い順に1枚ずつ記録する
+     (15秒後に3枚増えていたら3件。どれも写真の時刻で記録する)。増えていなければ「新しい写真なし」を記録 */
+  CM.check = async function (cam, planned) {
+    const r = CM.runtime(cam.id);
+    if (r.busy || r.catching || !CM.backend) return null;
+    const last = r.lastFile;
+    if (!last) return CM.capture(cam, planned); // まだ1枚も記録していないカメラは、最新の1枚から始める
+    let list = null;
+    try {
+      const metas = await listFolder(cam);
+      const lastKey = photoTime(cam, last);
+      list = metas.filter((m) => m.key > lastKey && m.name !== last.name);
+      const done = new Set();
+      for (const d of new Set(list.map((m) => U.ymd(new Date(m.key))))) {
+        await CM.loadDay(d);
+        CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) done.add(x.file); });
+      }
+      list = list.filter((m) => !done.has(m.name));
+    } catch (e) { list = null; }
+    // 増えていない・フォルダが開けない・同じ名前で上書きされた写真は、これまでどおり最新の1枚で調べる
+    if (!list || !list.length) { r.lastBatch = 1; return CM.capture(cam, planned); }
+    const max = Math.max(1, Math.floor(Number(CM.settings.numbers.catchupMax) || 300));
+    if (list.length > max) list = list.slice(-max);
+    if (planned) CM.noteDelay(cam, CM.now() - planned);
+    r.catching = true;
+    let rec = null;
+    try {
+      for (const m of list) {
+        const one = await CM.capture(cam, planned, { file: m, at: m.key, live: true });
+        if (one) rec = one;
+      }
+    } finally { r.catching = false; }
+    r.lastBatch = list.length;
+    return rec;
   };
 
   /* 全部のカメラ。終わったら、まとめのお知らせを1つ出す */
@@ -846,7 +894,7 @@
         r.nextDue = U.nextSlot(now, cam.interval);
         // 予定を2回以上飛ばすほど遅れたときは、その間の写真をさかのぼって調べる
         if (now - planned >= Math.max(1, cam.interval) * 60000) { CM.noteDelay(cam, now - planned); late.push(cam); continue; }
-        CM.capture(cam, planned).catch((e) => console.error(e));
+        CM.check(cam, planned).catch((e) => console.error(e));
       }
     }
     if (late.length) CM.catchUpAll('late', late).catch((e) => console.error(e));
@@ -987,10 +1035,10 @@
   };
 
   CM.recordsCsv = function (records) {
-    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '監視範囲(明るさ)']];
+    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '写真の時刻', '確認した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '監視範囲(明るさ)']];
     for (const r of records) {
       const cam = CM.camera(r.cameraId) || {};
-      rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), U.fmtDateTime(r.taken), resultName(r.result), r.file || '', r.reason || '',
+      rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), r.file ? U.fmtDateTime(r.taken) : '', U.fmtDateTime(r.checked || r.taken), resultName(r.result), r.file || '', r.reason || '',
         (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'),
         (r.leds || []).map((x) => x.name + ':' + CM.ledStateName(x.on) + '(' + x.v + ')').join(' ')]);
     }

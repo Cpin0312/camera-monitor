@@ -291,5 +291,6 @@ body.colr-drag, body.colr-drag * { cursor: col-resize !important; user-select: n
 .mainimg.zoomed.panning { cursor: grabbing; }
 .mainimg .mz { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; background: rgba(0,0,0,.55); padding: 3px 6px; border-radius: 6px; z-index: 2; }
 .mainimg .mz button { padding: 2px 8px; min-width: 28px; }
+.mainimg .mz-sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.25); margin: 0 2px; }
 .mainimg .mz-v { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
 .mainimg .stamp, .mainimg .nav { z-index: 2; }
