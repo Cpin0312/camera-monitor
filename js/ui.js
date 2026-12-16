@@ -24,6 +24,7 @@
     closedAreas: new Set(),
     alertFilter: { from: U.ymd(new Date(Date.now() - 6 * 86400000)), to: U.ymd(new Date()), area: '', cam: '', type: '', stage: 'open' },
     alertSel: null,
+    alertPick: new Set(), // 一括更新のためにチェックで選んだアラート
     hist: { cam: '', from: U.ymd(new Date()), to: U.ymd(new Date()), result: '', items: null, shown: 120, sel: new Set(),
       order: localStorage.getItem('cm.histOrder') || 'new', view: localStorage.getItem('cm.histView') || 'cards' },
     draft: null,
@@ -675,10 +676,13 @@
     const list = filteredAlerts();
     const sel = CM.alerts.find((a) => a.id === ui.alertSel) || null;
     const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (f.cam === c.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
-    const rows = list.slice(0, 500).map((a) => {
+    // 絞り込みで見えなくなった選択は外す
+    const shownList = list.slice(0, 500);
+    { const vis = new Set(shownList.map((a) => a.id)); for (const id of [...ui.alertPick]) if (!vis.has(id)) ui.alertPick.delete(id); }
+    const rows = shownList.map((a) => {
       const cam = CM.camera(a.cameraId);
       const last = a.history[a.history.length - 1];
-      return '<tr class="click' + (a.id === ui.alertSel ? ' sel' : '') + '" data-alertrow="' + a.id + '"><td>' + U.fmtDateTime(a.at) + '</td><td>' + (cam ? cam.no + ' ' + esc(cam.name) : '(削除したカメラ)') + '</td><td>' + esc(CM.typeName(a.type)) + '</td><td>' + (a.diff != null ? a.diff + '%' : esc(a.reason || '')) + '</td><td>' + stageChip(a.stageId) + '</td><td class="muted">' + esc(CM.whoText(last)) + '</td></tr>';
+      return '<tr class="click' + (a.id === ui.alertSel ? ' sel' : '') + '" data-alertrow="' + a.id + '"><td class="pick"><input type="checkbox" data-apick="' + a.id + '"' + (ui.alertPick.has(a.id) ? ' checked' : '') + ' title="一括更新に選ぶ" aria-label="選ぶ"></td><td>' + U.fmtDateTime(a.at) + '</td><td>' + (cam ? cam.no + ' ' + esc(cam.name) : '(削除したカメラ)') + '</td><td>' + esc(CM.typeName(a.type)) + '</td><td>' + (a.diff != null ? a.diff + '%' : esc(a.reason || '')) + '</td><td>' + stageChip(a.stageId) + '</td><td class="muted">' + esc(CM.whoText(last)) + '</td></tr>';
     }).join('');
     view.innerHTML =
       '<div class="panel" style="margin-bottom:12px"><div class="row">' +
@@ -687,9 +691,9 @@
       '<label>カメラ <select data-af="cam"><option value="">すべて</option>' + camOpts + '</select></label>' +
       '<label>種類 <select data-af="type"><option value="">すべて</option>' + S.ALERT_TYPES.map((t) => '<option value="' + t.id + '"' + (f.type === t.id ? ' selected' : '') + '>' + t.name + '</option>').join('') + '</select></label>' +
       '<label>状態 <select data-af="stage"><option value="">すべて</option><option value="open"' + (f.stage === 'open' ? ' selected' : '') + '>対応が終わっていないもの</option>' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (f.stage === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
-      '<span class="grow"></span><button id="alertBulk"' + (list.length ? '' : ' disabled') + ' title="いま一覧に出ているアラートの対応状況をまとめて変えます">一括更新</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
+      '<span class="grow"></span><button id="alertBulk"' + (ui.alertPick.size ? '' : ' disabled') + ' title="一覧のチェックで選んだアラートの対応状況をまとめて変えます">選んだアラートを一括更新(' + ui.alertPick.size + ')</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
       '<div class="split"><div class="panel" style="padding:0;max-height:calc(100vh - 230px);overflow:auto">' +
-      (list.length ? '<table class="list"><thead><tr><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      (list.length ? '<table class="list alist"><thead><tr><th class="pick"><input type="checkbox" id="alertPickAll" title="表示中をすべて選ぶ・外す" aria-label="すべて選ぶ"' + (shownList.length && shownList.every((a) => ui.alertPick.has(a.id)) ? ' checked' : '') + '></th><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="noimg" style="padding:30px">条件に合うアラートはありません</div>') +
       '</div><div class="panel" id="alertDetail">' + alertDetailHtml(sel) + '</div></div>';
     hydrate(view);
@@ -697,12 +701,12 @@
 
   /* 一括更新: いまの絞り込みで一覧に出ているアラートの対応状況をまとめて変える。実行の前に確かめる */
   async function bulkStageModal() {
-    const list = filteredAlerts();
-    if (!list.length) return;
+    const list = CM.alerts.filter((a) => ui.alertPick.has(a.id));
+    if (!list.length) { await tell('一覧のチェックで、更新するアラートを選んでください。'); return; }
     if (!(await requirePc('アラートの一括更新'))) return;
     const m = modal(
       '<h2>アラートの一括更新</h2>' +
-      '<p class="muted">いまの絞り込みで一覧に出ているアラート <b id="bkAll">' + list.length + '</b> 件の対応状況を、まとめて変えます。すでに選んだ状態のものは変えません。1件ずつのときと同じく、全部の履歴に名前とPC名が残ります。</p>' +
+      '<p class="muted">一覧のチェックで選んだアラート <b id="bkAll">' + list.length + '</b> 件の対応状況を、まとめて変えます。すでに選んだ状態のものは変えません。1件ずつのときと同じく、全部の履歴に名前とPC名が残ります。</p>' +
       '<div class="form">' +
       '<label>対応状況</label><select id="bkStage">' + CM.settings.stages.map((s) => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('') + '</select>' +
       '<label>対応した人</label><input type="text" id="bkUser" list="bkNames" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:180px">' +
@@ -727,12 +731,14 @@
       const pc = CM.pc;
       const tg = targets();
       if (!tg.length) { await tell('「' + stageName() + '」でないアラートはありません。変えるものはありません。'); return; }
-      const ok = await ask(tg.length + ' 件のアラートの対応状況を「' + stageName() + '」にします。\n対応した人: ' + user + '(' + pc + ')\n\nまとめて更新してよいですか。', tg.length + ' 件を更新する');
+      const ok = await ask('選んだ ' + tg.length + ' 件のアラートの対応状況を「' + stageName() + '」にします。\n対応した人: ' + user + '(' + pc + ')\n\nまとめて更新してよいですか。', tg.length + ' 件を更新する');
       if (!ok) return;
       const name = stageName();
       CM.setUser(user);
       const n = await CM.setAlertStages(tg.map((a) => a.id), $('#bkStage', m).value, $('#bkMemo', m).value.trim(), { user: user, pc: CM.pc });
+      ui.alertPick.clear();
       closeModal();
+      render();
       toast(n + ' 件のアラートを「' + name + '」にしました(' + user + '・' + CM.pc + ')', 'info');
     };
   }
@@ -1912,7 +1918,8 @@
         await setTab('shoot');
         return;
       }
-      if (t.matches && t.matches('input[data-pick]')) return; // 一覧のチェックは選ぶだけ(開かない)
+      if (t.matches && t.matches('input[data-pick], input[data-apick], #alertPickAll')) return; // 一覧のチェックは選ぶだけ(開かない)
+      if (t.closest && t.closest('td.pick, th.pick')) return;
       const btn = t.closest('button, [data-rec], [data-seg], [data-alertrow], [data-view]');
       if (!btn) return;
       if (btn.dataset.mz) {
@@ -1997,6 +2004,16 @@
       if (t.dataset.hf) { ui.hist[t.dataset.hf] = t.value; ui.hist.items = null; ui.hist.shown = 120; ui.hist.sel.clear(); render(); return; }
       if (t.dataset.pick) {
         t.checked ? ui.hist.sel.add(t.dataset.pick) : ui.hist.sel.delete(t.dataset.pick);
+        render();
+        return;
+      }
+      if (t.dataset.apick) {
+        t.checked ? ui.alertPick.add(t.dataset.apick) : ui.alertPick.delete(t.dataset.apick);
+        render();
+        return;
+      }
+      if (t.id === 'alertPickAll') {
+        $$('[data-apick]', view).forEach((c) => { t.checked ? ui.alertPick.add(c.dataset.apick) : ui.alertPick.delete(c.dataset.apick); });
         render();
         return;
       }

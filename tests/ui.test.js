@@ -361,8 +361,16 @@ async function ledRun() {
   {
     // 一括更新(実行前に確かめる)
     change(w, $(w, 'select[data-af="type"]'), 'led', '種類で絞る'); await sleep(300);
-    const shown = $$(w, '[data-alertrow]').map((r) => r.dataset.alertrow);
-    check(!!$(w, '#alertBulk') && shown.length > 0, 'アラートタブに「一括更新」ボタンがある');
+    const all = $$(w, '[data-alertrow]').map((r) => r.dataset.alertrow);
+    check(!!$(w, '#alertBulk') && all.length > 1, 'アラートタブに「一括更新」ボタンがある');
+    check($(w, '#alertBulk').disabled && $$(w, '[data-apick]').length === all.length, '一覧の行にチェックがあり、選ぶまで一括更新は押せない');
+    const sel0 = w.CMUI.alertSel;
+    const allBox = $(w, '#alertPickAll'); allBox.checked = true; allBox.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(200);
+    check($$(w, '[data-apick]').every((c) => c.checked) && /\(/.test(text(w, '#alertBulk')) && text(w, '#alertBulk').includes('(' + all.length + ')'), '見出しのチェックで表示中をすべて選ぶ: ' + text(w, '#alertBulk'));
+    const one = $(w, '[data-apick="' + all[0] + '"]'); one.checked = false; one.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(200);
+    check(w.CMUI.alertSel === sel0, 'チェックを押しても行は開かない');
+    const shown = all.slice(1);
+    check(text(w, '#alertBulk').includes('(' + shown.length + ')') && !$(w, '#alertPickAll').checked, '1件外すと数が減る');
     click(w, $(w, '#alertBulk'), '一括更新'); await sleep(200);
     check(!w.CM.pc && /アラートの一括更新/.test(text(w, '#dialogRoot')) && $(w, '#pcAsk') && !$(w, '#bkRun'), 'PC名がまだなら、一括更新の前にPC名を聞く');
     $(w, '#pcAsk').value = '検証PC';
@@ -371,6 +379,7 @@ async function ledRun() {
     check(/アラートの一括更新/.test(text(w, '.modal')) && text(w, '#bkAll') === String(shown.length), '一括更新の画面に対象の件数が出る: ' + text(w, '#bkAll'));
     const last = w.CM.settings.stages[w.CM.settings.stages.length - 1];
     check($(w, '#bkStage').value === last.id, 'ふだんは最後の段階が選ばれている');
+    const firstHist = w.CM.alerts.find((a) => a.id === all[0]).history.length;
     const before = shown.filter((id) => w.CM.alerts.find((a) => a.id === id).stageId !== last.id).length;
     check(new RegExp('変わるのは ' + before + ' 件').test(text(w, '#bkCount')), '変わる件数が出る: ' + text(w, '#bkCount'));
     $(w, '#bkUser').value = '';
@@ -379,13 +388,15 @@ async function ledRun() {
     click(w, $(w, '#dialogRoot [data-r="1"]'), 'OK'); await sleep(100);
     $(w, '#bkUser').value = '検証者';
     click(w, $(w, '#bkRun'), 'まとめて更新する'); await sleep(200);
-    check(new RegExp(before + ' 件のアラートの対応状況を「' + last.name + '」にします').test(text(w, '#dialogRoot')), '実行の前に件数と状態を確かめる');
+    check(new RegExp('選んだ ' + before + ' 件のアラートの対応状況を「' + last.name + '」にします').test(text(w, '#dialogRoot')), '実行の前に選んだ件数と状態を確かめる');
     click(w, $(w, '#dialogRoot [data-r="0"]'), 'やめる'); await sleep(200);
     check(shown.filter((id) => w.CM.alerts.find((a) => a.id === id).stageId !== last.id).length === before, '確かめる画面でやめると何も変わらない');
     click(w, $(w, '#bkRun'), 'まとめて更新する'); await sleep(200);
     const histLen = w.CM.alerts.find((a) => a.id === shown[0]).history.length;
     click(w, $(w, '#dialogRoot [data-r="1"]'), '更新する'); await sleep(500);
-    check(shown.every((id) => w.CM.alerts.find((a) => a.id === id).stageId === last.id), '一覧に出ていたアラートがまとめて変わる');
+    check(shown.every((id) => w.CM.alerts.find((a) => a.id === id).stageId === last.id), '選んだアラートがまとめて変わる');
+    check(w.CM.alerts.find((a) => a.id === all[0]).history.length === firstHist, '選んでいないアラートは変わらない');
+    check(w.CMUI.alertPick.size === 0, '更新すると選択は外れる');
     const h = w.CM.alerts.find((a) => a.id === shown[0]).history;
     check(h[h.length - 1].stageId === last.id && h[h.length - 1].pc, '履歴に名前とPC名つきで残る');
     check(!$(w, '.modal'), '更新すると画面が閉じる');
