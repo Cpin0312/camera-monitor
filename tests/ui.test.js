@@ -151,6 +151,24 @@ async function demoRun() {
   click(w, $(w, '.shoot .nav.r'), '古い写真へ'); await sleep(300);
   click(w, $$(w, '.thumb:not(.blank)')[2], 'サムネイル3'); await sleep(300);
   check($(w, '.thumb.sel') === $$(w, '.thumb:not(.blank)')[2], 'サムネイルを選べる');
+  {
+    // 開いている間に元の写真が消された(画像が読めなくなった)ときは、壊れた画像の印ではなく文で出す
+    const box = $(w, '.thumb.sel[data-file], .thumb.sel [data-file]') || $(w, '.mainimg [data-file]');
+    const img = box && box.querySelector('img');
+    if (img) img.dispatchEvent(new w.Event('error'));
+    await sleep(100);
+    check(!!box && !box.querySelector('img') && /写真は元のフォルダから消されています/.test(box.textContent), '消された写真は「写真は元のフォルダから消されています」と出る: ' + (box && box.textContent));
+    // 読み直しても写真がないとき(元から消えている記録)も同じ文
+    const orig = w.CM.readSourceFile;
+    w.CM.readSourceFile = async () => null;
+    const probe = w.document.createElement('div');
+    probe.dataset.cam = box.dataset.cam; probe.dataset.file = 'nai_' + box.dataset.file;
+    w.document.body.appendChild(probe);
+    await w.CMUI.hydrate(w.document.body);
+    w.CM.readSourceFile = orig;
+    check(/写真は元のフォルダから消されています/.test(probe.textContent) && /記録とアラートは残っています/.test(probe.textContent), '元から写真がない記録も同じ文と「記録とアラートは残っています」');
+    probe.remove();
+  }
   const seg = $$(w, '.tl-seg.ok, .tl-seg.alert, .tl-seg.fail')[0];
   click(w, seg, 'タイムライン'); await sleep(300);
   check($(w, '.tl-seg.cur'), 'タイムラインで時刻へ飛べる');

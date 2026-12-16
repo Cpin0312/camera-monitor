@@ -196,6 +196,11 @@
       const url = await CM.imageUrl(cam, box.dataset.file);
       if (url) {
         const img = new Image();
+        img.onerror = () => {
+          /* 開いている間に元の写真が消された。壊れた画像の印は出さない */
+          CM.forgetImage(cam, box.dataset.file);
+          box.innerHTML = GONE_HTML;
+        };
         img.src = url;
         img.alt = box.dataset.file;
         box.innerHTML = '';
@@ -205,10 +210,11 @@
         const changed = box.dataset.changed ? JSON.parse(box.dataset.changed) : null;
         if (rect || (leds && leds.length)) attachOverlay(box, img, rect, leds, changed);
       } else {
-        box.innerHTML = '<div class="noimg">元の写真がありません</div>';
+        box.innerHTML = GONE_HTML;
       }
     }
   }
+  const GONE_HTML = '<div class="noimg gone">写真は元のフォルダから消されています<small>記録とアラートは残っています</small></div>';
 
   const WAY_NAME = { screen: '画面', sound: '音', desktop: 'パソコンの通知', mailDraft: 'メール(下書き)', webhook: '送信先URL' };
   function globalNotifyText() {
@@ -645,6 +651,7 @@
         const old = $('img', imgBox);
         if (!old || old.dataset.name !== r.name) {
           imgBox.innerHTML = '<img src="' + r.url + '" data-name="' + esc(r.name) + '" alt="">';
+          $('img', imgBox).onerror = () => { CM.forgetImage(cam, r.name); imgBox.innerHTML = GONE_HTML; };
           if (r.leds && r.leds.length) attachOverlay(imgBox, $('img', imgBox), null, r.leds, null);
         }
         $('.lt', cell).textContent = U.fmtDateTime(r.time);
@@ -1116,7 +1123,7 @@
       ledFile = got.blob;
       if (ledUrl) URL.revokeObjectURL(ledUrl);
       ledUrl = URL.createObjectURL(got.blob);
-      ledName = (got.shown ? '定期撮影で表示中の写真 ' : 'フォルダのいちばん新しい写真 ') + got.name;
+      ledName = (got.shown ? '定期撮影で表示中の写真 ' : (got.gone ? '表示中の写真は元のフォルダから消されているため、フォルダのいちばん新しい写真 ' : 'フォルダのいちばん新しい写真 ')) + got.name;
       $('#cPhotoInfo', m).textContent = ledName + (got.at ? '(' + U.fmtDateTime(got.at) + ')' : '');
       return got;
     };
@@ -1154,6 +1161,7 @@
     });
   }
   ui.showCtx = showCtx;
+  ui.hydrate = hydrate;
 
   // ---- 一覧の列幅 ----
   // 見出しの右端をドラッグすると列の幅が変わる。このPCのブラウザが一覧ごとに覚える。
@@ -1986,7 +1994,7 @@
         if (!(await requirePc('写真の書き出し'))) return;
         try {
           const res = await CM.exportImages(Array.from(ui.hist.sel).map(findRecord).filter(Boolean));
-          toast(res.ok + '枚を書き出しました' + (res.missing ? '(元の写真がない ' + res.missing + '枚は飛ばしました)' : ''), 'info', { seconds: 6 });
+          toast(res.ok + '枚を書き出しました' + (res.missing ? '(元のフォルダから消された写真 ' + res.missing + '枚は飛ばしました)' : ''), 'info', { seconds: 6 });
         } catch (err) { if (err.name !== 'AbortError') toast('書き出せませんでした: ' + err.message, 'fail'); }
         return;
       }

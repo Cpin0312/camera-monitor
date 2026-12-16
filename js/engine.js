@@ -321,6 +321,12 @@
     }
     return url;
   };
+  /* 表示中に元の写真が消されたとき、覚えていたURLを捨てる(次は読み直して「消されています」と出す) */
+  CM.forgetImage = function (cam, name) {
+    if (!cam || !name) return;
+    const key = cam.id + '/' + name;
+    if (urlCache.has(key)) { URL.revokeObjectURL(urlCache.get(key)); urlCache.delete(key); }
+  };
 
   /* ライブ: いちばん新しい写真を読むだけ。記録はしない */
   CM.latestForLive = async function (cam) {
@@ -387,9 +393,10 @@
         if (f) return { blob: f, name: rec.file, at: rec.taken, shown: true };
       } catch (e) { /* 次へ */ }
     }
+    const gone = !!(rec && rec.file);
     try {
       const f = await pickFromFolder(cam);
-      if (f) return { blob: f.file, name: f.name, at: f.lastModified, shown: false };
+      if (f) return { blob: f.file, name: f.name, at: f.lastModified, shown: false, gone: gone };
     } catch (e) { /* 読めない */ }
     return null;
   };
