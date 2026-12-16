@@ -224,7 +224,7 @@ table.hlist td { padding: 6px 8px; font-variant-numeric: tabular-nums; }
 .thumb.blank { visibility: hidden; cursor: default; }
 
 /* ---------- 監視範囲を描く大きな画面 ---------- */
-.fe-root { position: fixed; inset: 0; z-index: 200; background: rgba(3,8,16,.72); display: flex; padding: 16px; }
+.fe-root { position: fixed; inset: 0; z-index: 45; background: rgba(3,8,16,.72); display: flex; padding: 16px; }
 .fe { flex: 1; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; min-width: 0; }
 .fe-head, .fe-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel2); flex-wrap: wrap; }
 .fe-head { border-bottom: 1px solid var(--line); }
@@ -248,3 +248,23 @@ table.hlist td { padding: 6px 8px; font-variant-numeric: tabular-nums; }
 .fe-prev { position: relative; width: 100%; height: 260px; margin-top: 8px; background: #070d18; border: 1px solid var(--line); border-radius: 6px; }
 .fe-prev img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 @media (max-width: 900px) { .fe-side { width: 240px; } .fe-root { padding: 0; } }
+
+/* このPCの初期設定 */
+.su-list td { vertical-align: top; padding: 8px 6px; }
+.su-list td.st { width: 28px; font-size: 16px; text-align: center; }
+.su-list td.st.ok { color: var(--green); }
+.su-list td.st.todo { color: var(--yellow); }
+.su-list td.what { white-space: nowrap; font-weight: bold; }
+.su-list .row { flex-wrap: wrap; }
+
+/* ライブ: クリックで定期撮影へ */
+.live-cell { cursor: pointer; }
+.live-cell:hover { border-color: var(--blue); }
+/* 定期撮影の大きな写真の拡大・縮小 */
+.mainimg > [data-file] { will-change: transform; }
+.mainimg.zoomed { cursor: grab; }
+.mainimg.zoomed.panning { cursor: grabbing; }
+.mainimg .mz { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; background: rgba(0,0,0,.55); padding: 3px 6px; border-radius: 6px; z-index: 2; }
+.mainimg .mz button { padding: 2px 8px; min-width: 28px; }
+.mainimg .mz-v { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
+.mainimg .stamp, .mainimg .nav { z-index: 2; }

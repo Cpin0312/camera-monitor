@@ -86,6 +86,21 @@ async function demoRun() {
   const w = makeDom('?demo');
   await sleep(1500);
   check($$(w, '.cam-item').length === 5, 'カメラが5台並ぶ');
+  {
+    // 新しい写真がないときは、決めた回数(初期値3回)続いたら知らせる
+    const all4 = [];
+    for (let d = 0; d < 3; d++) all4.push(...w.CM.recordsFor('demo_cam4', w.CMUtil.ymd(new Date(Date.now() - d * 86400000))));
+    const misses = all4.filter((r) => r.result === 'fail' && r.missCount);
+    check(misses.length > 0 && misses.some((r) => r.missCount < 3), '新しい写真がない失敗も毎回記録する: ' + misses.length + '件');
+    check(misses.every((r) => (r.missCount >= 3) === (r.alertTypes || []).includes('fail')), '3回続いたときだけアラートの対象になる');
+    const failAlerts = w.CM.alerts.filter((a) => a.type === 'fail');
+    check(failAlerts.length > 0 && failAlerts.every((a) => /新しい写真がない\((\d+)回続けて\)/.test(a.reason) && +RegExp.$1 >= 3), '知らせには何回続いたかが入る: ' + (failAlerts[0] && failAlerts[0].reason));
+    check(w.CM.settings.numbers.nonewCount === 3 && w.CMSettings.nonewLimit(w.CM.camera('demo_cam4'), w.CM.settings.numbers) === 3, '回数の初期値は3回');
+    const c4 = w.CM.camera('demo_cam4');
+    c4.alerts.fail.count = 5;
+    check(w.CMSettings.nonewLimit(c4, w.CM.settings.numbers) === 5, 'カメラごとの回数が一括の設定より優先');
+    c4.alerts.fail.count = null;
+  }
   check(/デモ/.test(text(w, '#banners')), 'デモの帯が出る');
   const badge = text(w, '#alertBadge');
   check(+badge > 0, '未対応のアラート件数: ' + badge);
@@ -121,6 +136,33 @@ async function demoRun() {
   change(w, $(w, '#liveSplit'), '1', '分割1'); await sleep(300);
   check($$(w, '.live-cell').length === 1, '分割1で1台');
   click(w, $(w, '[data-lp="1"]'), '次ページ'); await sleep(300);
+  {
+    // ライブのカメラをクリックすると、そのカメラの定期撮影へ
+    const cell = $(w, '.live-cell');
+    const id = cell.dataset.livecam;
+    click(w, $(w, '.live-cell .cap'), 'ライブのカメラ'); await sleep(600);
+    check($(w, '.tab[data-tab="shoot"]').classList.contains('sel') && $(w, '.shoot') && /^\d+ /.test(text(w, '.cam-title')) && text(w, '.cam-title').indexOf(w.CM.camera(id).name) >= 0,
+      'ライブのカメラをクリックすると、そのカメラの定期撮影タブへ移る: ' + text(w, '.cam-title'));
+    // 大きな写真の拡大・縮小
+    const inner = $(w, '.shoot .mainimg > [data-file]');
+    check(!!$(w, '.mainimg .mz') && text(w, '.mz-v') === '100%', '大きな写真に拡大・縮小のボタン');
+    inner.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    check(/scale\(1\.25\)/.test(inner.style.transform) && text(w, '.mz-v') === '125%', 'ホイールで拡大する: ' + inner.style.transform);
+    click(w, $(w, '[data-mz="in"]'), '＋'); await sleep(50);
+    check(text(w, '.mz-v') === '156%' && $(w, '.mainimg').classList.contains('zoomed'), '＋ボタンで拡大する');
+    click(w, $(w, '[data-step="1"]'), '1つ前の写真'); await sleep(400);
+    check(text(w, '.mz-v') === '156%' && /scale/.test($(w, '.shoot .mainimg > [data-file]').style.transform), '写真を替えても同じ倍率で見続ける');
+    check(!$(w, '.shoot .mainimg > .ovl') && ($$(w, '.shoot .mainimg > [data-file] .ovl').length > 0 || !$$(w, '.shoot .mainimg .ovl').length), '枠は写真と同じ箱の中(拡大してもずれない)');
+    click(w, $(w, '[data-mz="out"]'), '−'); await sleep(50);
+    check(text(w, '.mz-v') === '125%', '−ボタンで縮小する');
+    $(w, '.shoot .mainimg > [data-file]').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+    check(text(w, '.mz-v') === '100%' && !$(w, '.shoot .mainimg > [data-file]').style.transform, 'ダブルクリックで元の大きさに戻る');
+    click(w, $(w, '[data-mz="in"]'), '＋'); click(w, $(w, '[data-mz="reset"]'), '全体'); await sleep(50);
+    check(text(w, '.mz-v') === '100%', '「全体」で元の大きさに戻る');
+    for (let i = 0; i < 40; i++) click(w, $(w, '[data-mz="in"]'), '＋');
+    check(text(w, '.mz-v') === '4000%', '40倍まで拡大できる');
+    click(w, $(w, '[data-mz="reset"]'), '全体');
+  }
   // アラート
   click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(400);
   const rows = $$(w, '[data-alertrow]');
@@ -252,6 +294,16 @@ async function ledRun() {
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(500);
   check($$(w, '.led-list tbody tr').length === 3, '写真の横に3つの枠の一覧');
   check($$(w, '.mainimg .led-box').length === 3, '写真の上に枠が3つ重なる');
+  check($$(w, '.mainimg > [data-file] .led-box').length === 3, '監視範囲の枠は写真と同じ箱に入る(拡大しても位置がそろう)');
+  {
+    const today = w.CM.recordsFor('demo_cam5', w.CMUtil.ymd(new Date())).filter((r) => r.result !== 'fail');
+    const saved = today.map((r) => r.leds);
+    today.forEach((r) => { delete r.leds; delete r.ledChanges; });
+    w.CM.emit('change'); await sleep(400);
+    check($$(w, '.mainimg .led-box').length === 3, '判定していない写真でも、定期撮影の写真に監視範囲の枠が出る');
+    today.forEach((r, i) => { r.leds = saved[i]; });
+    w.CM.emit('change'); await sleep(300);
+  }
   check($$(w, '.mainimg .led-box.on').length >= 1, '点灯の枠は色が変わる');
   check(/電源/.test(text(w, '.mainimg .led-box.on .led-tag')) || $$(w, '.mainimg .led-box.on').some((b) => /電源/.test(b.textContent)), '枠に名前と明るさが付く');
   // アラートの詳細
@@ -311,8 +363,13 @@ async function ledRun() {
     cv.onpointerup({ clientX: 80 + 60, clientY: 10 + 40 });
     check(Math.round(dbg.frames()[3].rect.w * 640) === 24 && Math.round(dbg.frames()[3].rect.h * 480) === 18, '角をドラッグで大きさを変えられる');
     // Esc では下のカメラ編集画面を閉じない
-    key('Escape');
-    check(!!$(w, '.fe-root') && !!$(w, '#cSave'), 'Escを押しても編集画面は閉じない');
+    key('Escape'); await sleep(50);
+    check(/捨てて閉じますか/.test(text(w, '#dialogRoot')) && !!$(w, '.fe-root') && !!$(w, '#cSave'), '描いたあとEscを押すと、捨てるか確かめる(下の編集画面は閉じない)');
+    key('Escape'); await sleep(50);
+    check(!text(w, '#dialogRoot') && !!$(w, '.fe-root') && !!$(w, '#cSave') && dbg.frames().length === 4, '確かめる画面でもう一度Escを押すと、描き続けられる');
+    click(w, $(w, '[data-fe="cancel"]'), 'やめる'); await sleep(50);
+    click(w, $(w, '#dialogRoot [data-r="0"]'), '描き続ける'); await sleep(50);
+    check(!!$(w, '.fe-root') && dbg.frames().length === 4, '「描き続ける」で大きな画面に戻る');
     // 手のひらで写真を動かす
     click(w, $(w, '[data-fe-tool="pan"]'), '手のひら');
     const before = dbg.frames()[3].rect.x;
@@ -336,6 +393,57 @@ async function ledRun() {
   check(/捨てて閉じますか/.test(text(w, '#dialogRoot')), '変えてからやめると確かめる');
   click(w, $(w, '#dialogRoot [data-r="1"]'), '捨てて閉じる'); await sleep(200);
   check(!$(w, '.fe-root') && $$(w, '#ledTable tbody tr').length === 4, 'やめると元のまま');
+  {
+    const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'css', 'app.css'), 'utf8');
+    const zFe = +(/\.fe-root \{[^}]*z-index: (\d+)/.exec(css) || [])[1];
+    const zTop = +(/\.modal-back\.top \{ z-index: (\d+)/.exec(css) || [])[1];
+    const zModal = +(/\.modal-back \{[^}]*z-index: (\d+)/.exec(css) || [])[1];
+    check(zModal < zFe && zFe < zTop, '確かめる画面が大きな画面より手前に出る(重なり ' + zModal + ' < ' + zFe + ' < ' + zTop + ')');
+  }
+  click(w, $(w, '#cLedEdit'), '開く'); await sleep(500);
+  click(w, $(w, '[data-fe="cancel"]'), '何も変えずにやめる'); await sleep(100);
+  check(!$(w, '.fe-root') && !text(w, '#dialogRoot') && !!$(w, '#cSave'), '何も変えていなければ、やめるですぐ閉じる');
+  click(w, $(w, '#cLedEdit'), '開く'); await sleep(500);
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(100);
+  check(!$(w, '.fe-root') && !!$(w, '#cSave'), '何も変えていなければ、Escで大きな画面だけ閉じる');
+  check(/サンプル写真: /.test(text(w, '#cSampleInfo')) && /このPCに残しました/.test(text(w, '#cSampleInfo')), '最初に描くとき、サンプル写真をこのPCに残す');
+  check((await w.CM.backend.list('samples')).length === 2, 'サンプルは保存先の samples に置く');
+  // 選んで消す・元に戻す
+  click(w, $(w, '#cLedEdit'), 'もう一度開く'); await sleep(500);
+  {
+    const fe2 = $(w, '.fe-root');
+    const dbg = fe2.feDebug;
+    check(dbg.frames().length === 4 && dbg.sel === 3, '最後の監視範囲が選ばれて開く');
+    dbg.paint();
+    check(!$(w, '[data-fe="del"]').disabled && $(w, '[data-fe="undo"]').disabled, '消すボタンが使える、元に戻すはまだ使えない');
+    click(w, $(w, '[data-fe="del"]'), '選んだ監視範囲を消す'); await sleep(50);
+    check(dbg.frames().length === 3, '「選んだ監視範囲を消す」で消える');
+    dbg.paint();
+    check(!$(w, '[data-fe="undo"]').disabled, '消したあと元に戻すが使える');
+    click(w, $(w, '[data-fe="undo"]'), '元に戻す'); await sleep(50);
+    check(dbg.frames().length === 4 && dbg.frames()[3].name === '監視範囲1', '元に戻すで戻る');
+    w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    check(dbg.frames().length === 3, 'Deleteキーでも消える');
+    w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    check(dbg.frames().length === 4, 'Ctrl+Zで戻る');
+    click(w, $(w, '[data-fe="cancel"]'), 'やめる'); await sleep(200);
+    if ($(w, '#dialogRoot [data-r="1"]')) { click(w, $(w, '#dialogRoot [data-r="1"]'), '捨てて閉じる'); await sleep(200); }
+  }
+  click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);
+  click(w, $(w, '#editCam'), '編集を開き直す'); await sleep(800);
+  check(/サンプル写真: /.test(text(w, '#cSampleInfo')) && $$(w, '#ledPrev .led-box').length === 3, '2回目は開くとサンプル写真と監視範囲が自動で出る');
+  check(!/写真を出すと出ます/.test(text(w, '#ledTable')), '2回目も明るさが自動で出る');
+  check($(w, '#cFailCount') && $(w, '#cFailCount').placeholder === '3' && $(w, '#cFailCount').value === '', 'カメラごとに「何回続いたら知らせるか」を入れる欄(空欄は一括の3回)');
+  // 消したり足したりのテストを続けるため、もう一度描いておく
+  click(w, $(w, '#cLedEdit'), '開く'); await sleep(500);
+  {
+    const cv = $(w, '.fe-root canvas');
+    click(w, $(w, '[data-fe="fit"]'), '全体'); await sleep(50);
+    cv.onpointerdown({ clientX: 100, clientY: 30, pointerId: 1, button: 0 });
+    cv.onpointermove({ clientX: 120, clientY: 45 });
+    cv.onpointerup({ clientX: 120, clientY: 45 });
+    click(w, $(w, '[data-fe="ok"]'), '決定'); await sleep(400);
+  }
   change(w, $(w, '[data-led-th="0"]'), '250', 'しきい値'); await sleep(100);
   check(/消灯/.test($$(w, '#ledTable tbody tr')[0].textContent), 'しきい値を上げると判定が変わる');
   change(w, $(w, '[data-led-th="0"]'), '80', 'しきい値を戻す'); await sleep(100);
@@ -397,18 +505,33 @@ async function firstRun() {
     w.showDirectoryPicker = async () => w.CMDemo.sourceRoot;
   });
   await sleep(800);
-  check(/親フォルダを選んで/.test(text(w, '#banners')), '最初に親フォルダを選ぶよう案内');
-  check(/はじめに3つだけ/.test(text(w, '#view')), 'はじめの手順が出る');
-  click(w, $(w, '#view [data-act="source"]'), '親フォルダを選ぶ'); await sleep(500);
+  check(/初期設定をしてください/.test(text(w, '#banners')), '最初にこのPCの初期設定を案内');
+  check(/はじめに設定します/.test(text(w, '#view')) && $(w, '#view [data-act="setup"]'), 'はじめの手順に初期設定がある');
+  click(w, $(w, '#banners [data-act="setup"]'), '初期設定を始める'); await sleep(500);
+  check(/このPCの初期設定/.test(text(w, '.modal')), '初期設定の画面が開く');
+  check($$(w, '.su-list td.st.todo').length >= 2, 'まだの項目に印が付く: ' + $$(w, '.su-list td.st.todo').length);
+  $(w, '#suPc').value = '検証PC-9';
+  click(w, $(w, '[data-su="pc"]'), 'PCの名前'); await sleep(300);
+  check(w.CM.pc === '検証PC-9', '初期設定でPCの名前を覚える');
+  click(w, $(w, '[data-su="source"]'), '親フォルダを選ぶ'); await sleep(500);
+  check(w.CM.sourceRoot && /選び直す/.test(text(w, '.su-list')), '初期設定で親フォルダを選べる');
+  check(/作るフォルダはありません/.test(text(w, '.su-list')), 'ブラウザの中なら作るフォルダはない');
+  check(/監視範囲を使うカメラはまだありません/.test(text(w, '.su-list')), 'サンプルの項目がある');
+  click(w, $(w, '#suDone'), '初期設定を終える'); await sleep(400);
+  check(!$(w, '.su-list') && w.CM.setupDoneAt(), '初期設定を終えると覚える');
+  check(!/初期設定/.test(text(w, '#banners')), '終えたら案内の帯が消える');
   check(/選択済み/.test(text(w, '#view')), '選んだフォルダ名が出る');
   click(w, $(w, '#view [data-act="addcam"]'), 'カメラを追加'); await sleep(500);
   check($$(w, '#subList option').length === 5, '中のフォルダが候補に出る: ' + $$(w, '#subList option').length);
   $(w, '#cFolder').value = 'camera03';
   $(w, '#cPick').value = 'filename';
+  check($(w, 'input[data-al="change"]').checked, '新しいカメラは「前回からの大きな変化」が入っている');
+  check(/写真全体で比べます/.test(text(w, '#ledTable')), '監視範囲がないときの比べ方が書いてある');
   click(w, $(w, '#cSave'), '追加する'); await sleep(500);
   check($$(w, '.cam-item').length === 1, '1台目を追加');
   click(w, $(w, '#captureNow'), '今すぐ取得'); await sleep(800);
   check($$(w, '.thumb:not(.blank)').length === 1, '取得した写真が時系列に出る');
+  check(/前回の写真との比較/.test(text(w, '#view')) && /最初の1枚/.test(text(w, '#view')), '監視範囲がないと、前回の写真との比較が出る');
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
   click(w, $(w, '#cBase'), '基準にする'); await sleep(500);
   check(/登録済み/.test(text(w, '#cBaseInfo')), '基準画像を登録できる');

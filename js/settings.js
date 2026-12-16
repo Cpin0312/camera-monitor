@@ -23,7 +23,7 @@
       recordDays: 90,        // 撮影記録の保存期間(日)
       alertDays: 0,          // アラートの記録の保存期間(日、0は消さない)
       liveReload: 5,         // ライブの読み直し間隔(秒)
-      failCount: 1,          // 取得失敗とみなすまでの連続回数
+      nonewCount: 3,         // 新しい写真がないとき、何回続いたら知らせるか(フォルダが開けないときはすぐ知らせる)
       defaultSens: 10,       // アラートの感度の初期値(差の割合 %)
       pixelThreshold: 25,    // 1画素を「違う」とみなす明るさの差(0〜255)
       renotifyMin: 30,       // 同じアラートを再び知らせるまでの間(分)
@@ -38,7 +38,7 @@
 
   function defaultCameraAlerts(sens) {
     return {
-      fail: { on: true },
+      fail: { on: true, count: null }, // count: 新しい写真がないとき何回続いたら知らせるか。null は一括の設定に従う
       change: { on: false, sens: sens },
       baseline: { on: true, sens: sens },
       region: { on: false, sens: sens, rect: null },
@@ -157,6 +157,8 @@
       const da = defaultCameraAlerts(out.numbers.defaultSens);
       cam.alerts = Object.assign({}, da, c.alerts || {});
       for (const k of Object.keys(da)) cam.alerts[k] = Object.assign({}, da[k], cam.alerts[k] || {});
+      const fc = parseInt(cam.alerts.fail.count, 10);
+      cam.alerts.fail.count = isFinite(fc) && fc >= 1 ? Math.min(1000, fc) : null;
       cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
       cam.notify = cleanCameraNotify(c.notify);
       return cam;
@@ -169,7 +171,13 @@
     return arr.length ? arr : fallback;
   }
 
-  const api = { NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  /* 新しい写真がないとき、何回続いたら知らせるか(カメラごとの値がなければ一括の設定) */
+  function nonewLimit(cam, numbers) {
+    const c = cam && cam.alerts && cam.alerts.fail ? cam.alerts.fail.count : null;
+    return Math.max(1, c != null ? c : (numbers && numbers.nonewCount) || 1);
+  }
+
+  const api = { nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

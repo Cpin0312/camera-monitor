@@ -40,7 +40,7 @@
   CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
   CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: id }).name;
   CM.runtime = function (id) {
-    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, failStreak: 0, lastNotified: {}, busy: false, last: null };
+    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, busy: false, last: null };
     return CM.rt[id];
   };
   CM.setUser = function (name) {
@@ -146,9 +146,11 @@
         if (t != null) await to.writeText(dir + '/' + name, t);
       }
     }
-    for (const name of await from.list('baseline')) {
-      const b = await from.readBlob('baseline/' + name);
-      if (b) await to.writeBlob('baseline/' + name, b);
+    for (const dir of ['baseline', 'samples']) {
+      for (const name of await from.list(dir)) {
+        const b = await from.readBlob(dir + '/' + name);
+        if (b) await to.writeBlob(dir + '/' + name, b);
+      }
     }
   }
 
@@ -445,10 +447,18 @@
       const a = cam.alerts;
       const n = CM.settings.numbers;
       if (rec.result === 'fail') {
-        r.failStreak++;
-        if (a.fail.on && r.failStreak >= Math.max(1, n.failCount)) rec.alertTypes.push('fail');
+        if (rec.reason === S.FAIL_REASONS.nonew) {
+          // 新しい写真がないときは、決めた回数続いたら知らせる。毎回の失敗は記録には残す
+          r.nonewStreak++;
+          rec.missCount = r.nonewStreak;
+          rec.missLimit = S.nonewLimit(cam, n);
+          if (a.fail.on && r.nonewStreak >= rec.missLimit) rec.alertTypes.push('fail');
+        } else if (a.fail.on) {
+          rec.alertTypes.push('fail'); // フォルダが開けないときはすぐ知らせる
+        }
       } else {
-        r.failStreak = 0;
+        r.nonewStreak = 0; // 新しい写真が来たら数え直す
+        delete r.lastNotified.fail; // 次に止まったときは、また回数がそろった時点で知らせる
         rec.file = picked.name;
         rec.lastModified = picked.lastModified;
         let gray = null;
@@ -525,6 +535,12 @@
     return rec;
   };
 
+  /* 失敗の理由の文。新しい写真がないときは、何回続いたかを添える */
+  CM.failText = function (rec) {
+    if (!rec || !rec.reason) return '';
+    return rec.missCount ? rec.reason + '(' + rec.missCount + '回続けて)' : rec.reason;
+  };
+
   function round1(v) { return v == null ? null : Math.round(v * 10) / 10; }
   function toLedMap(list) { const m = {}; (list || []).forEach((x) => { m[x.id] = x.on; }); return m; }
 
@@ -537,7 +553,7 @@
     const al = {
       id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
       type: type, at: rec.taken, diff: type === 'fail' ? null : rec.diffs[type],
-      reason: type === 'fail' ? rec.reason : type === 'led' ? CM.ledChangesText(rec.ledChanges) : null, file: rec.file,
+      reason: type === 'fail' ? CM.failText(rec) : type === 'led' ? CM.ledChangesText(rec.ledChanges) : null, file: rec.file,
       rect: type === 'region' ? cam.alerts.region.rect : null,
       leds: type === 'led' ? rec.leds : undefined,
       ledChanges: type === 'led' ? rec.ledChanges : undefined,
@@ -567,16 +583,63 @@
 
   /* 初期化。what.settings / what.records / what.baselines のうち真のものを消す。
    * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
+  /* ---------- このPCの初期設定 ----------
+   * 記録の保存先がフォルダなら、中に使うフォルダを作っておく。作ったフォルダの名前を返す */
+  CM.STORE_DIRS = ['records', 'alerts', 'baseline', 'samples'];
+  CM.prepareStore = async function () {
+    const b = CM.backend;
+    if (!b || !b.mkdir) return [];
+    for (const d of CM.STORE_DIRS) await b.mkdir(d);
+    return CM.STORE_DIRS.slice();
+  };
+  CM.setupDoneAt = () => Number(localStorage.getItem('cm.setupAt')) || null;
+  CM.markSetupDone = () => localStorage.setItem('cm.setupAt', String(CM.now()));
+
+  /* ---------- 監視範囲のサンプル写真 ----------
+   * 監視範囲を描くもとにする写真。カメラごとに1枚、記録の保存先(このPCの中)の samples/ に置く。
+   * 設定には入れないので、設定を別のPCへ写してもサンプルは付いていかない */
+  CM.sampleInfo = async function (camId) {
+    if (!CM.backend) return null;
+    const t = await CM.backend.readText('samples/' + camId + '.json');
+    if (!t) return null;
+    try { return JSON.parse(t); } catch (e) { return null; }
+  };
+  CM.sampleBlob = async function (camId) {
+    const info = await CM.sampleInfo(camId);
+    if (!info) return null;
+    const b = await CM.backend.readBlob('samples/' + info.file);
+    return b ? { info: info, blob: b } : null;
+  };
+  /* いまの写真をサンプルにする */
+  CM.saveSampleFromLatest = async function (cam) {
+    const f = await pickFromFolder(cam);
+    if (!f) throw new Error('フォルダに写真がありません');
+    const ext = ((f.name.split('.').pop() || 'jpg').toLowerCase()).replace(/[^a-z0-9]/g, '') || 'jpg';
+    const old = await CM.sampleInfo(cam.id);
+    const file = cam.id + '.' + ext;
+    if (old && old.file !== file) await CM.backend.remove('samples/' + old.file);
+    await CM.backend.writeBlob('samples/' + file, f.file);
+    const info = { file: file, src: f.name, at: CM.now() };
+    await CM.backend.writeText('samples/' + cam.id + '.json', JSON.stringify(info));
+    return { info: info, blob: f.file };
+  };
+  CM.removeSample = async function (camId) {
+    const info = await CM.sampleInfo(camId);
+    if (info) await CM.backend.remove('samples/' + info.file);
+    await CM.backend.remove('samples/' + camId + '.json');
+  };
+
   CM.resetData = async function (what) {
     const b = CM.backend;
     if (what.records) {
       for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
       CM.days = new Map();
       CM.alerts = [];
-      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, failStreak: 0, lastNotified: {}, last: null }); });
+      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, last: null }); });
     }
     if (what.baselines) {
       for (const n of await b.list('baseline')) await b.remove('baseline/' + n);
+      for (const n of await b.list('samples')) await b.remove('samples/' + n);
       CM.settings.cameras.forEach((c) => { delete c.baselineFile; delete c.baselineAt; });
       CM.baselineGray = {};
     }

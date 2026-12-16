@@ -18,6 +18,7 @@
     thumbInterval: 0,
     liveSplit: parseInt(localStorage.getItem('cm.liveSplit') || '4', 10),
     livePage: 0,
+    zoom: { s: 1, tx: 0, ty: 0 }, // 定期撮影の大きな写真の拡大(写真を替えても同じ場所を見続ける)
     liveTimer: null,
     filter: '',
     closedAreas: new Set(),
@@ -54,7 +55,17 @@
     return CM.settings.cameras.slice().sort((a, b) => a.no - b.no);
   }
 
+  /* 画面を描き直さずにカメラだけ選ぶ(このあと別の画面へ移るとき) */
+  function selectCamQuiet(id) {
+    if (ui.camId !== id) ui.zoom = { s: 1, tx: 0, ty: 0 };
+    ui.camId = id;
+    localStorage.setItem('cm.cam', id);
+    ui.recId = null;
+    ui.thumbPage = 0;
+  }
+
   function selectCam(id) {
+    if (ui.camId !== id) ui.zoom = { s: 1, tx: 0, ty: 0 };
     ui.camId = id;
     localStorage.setItem('cm.cam', id);
     ui.recId = null;
@@ -213,6 +224,11 @@
     return h;
   }
 
+  /* カメラに置いた監視範囲(判定していない写真でも、枠の場所だけは見せる) */
+  function camLeds(cam) {
+    return (cam.leds || []).map((l) => ({ id: l.id, name: l.name, rect: l.rect, v: null, th: l.threshold, on: null }));
+  }
+
   /* 写真の箱に付ける data-leds / data-changed */
   function ledAttr(leds, changes) {
     if (!leds || !leds.length) return '';
@@ -222,6 +238,23 @@
 
   function ledChip(on) {
     return on == null ? '<span class="chip">-</span>' : '<span class="chip led-' + (on ? 'on' : 'off') + '">' + CM.ledStateName(on) + '</span>';
+  }
+
+  /* 監視範囲がないカメラ: 前回の1枚と今回の1枚を写真全体で比べた結果 */
+  function wholeDiffPanel(cam, rec) {
+    const ch = cam.alerts.change;
+    const d = rec && rec.diffs ? rec.diffs.change : null;
+    let body;
+    if (!rec) body = '<div class="muted">まだ写真がありません</div>';
+    else if (rec.result === 'fail') body = '<div class="muted">取得に失敗したので比べていません</div>';
+    else if (d == null) body = '<div class="muted">前回の写真がないので比べていません(最初の1枚)</div>';
+    else {
+      const over = d >= ch.sens;
+      body = '<div class="row"><span style="font-size:20px;font-weight:bold">' + d + '%</span><span class="muted">が変わりました(知らせる目安 ' + ch.sens + '% 以上)</span>' +
+        '<span class="chip ' + (over ? 'led-on' : '') + '">' + (over ? '大きな変化' : '変化は小さい') + '</span></div>';
+    }
+    return '<div class="panel" style="margin-top:12px"><h3>前回の写真との比較' + (rec ? '<span class="muted" style="font-weight:normal">  ' + U.hm(new Date(rec.taken)) + ' の写真</span>' : '') + '</h3>' + body +
+      '<div class="muted" style="margin-top:6px">監視範囲がないので、写真全体を前回の1枚と比べています。' + (ch.on ? '' : '(アラート「前回からの大きな変化」は外れているので、知らせません)') + '</div></div>';
   }
 
   /* 写真の横に出す、枠ごとの一覧 */
@@ -254,7 +287,9 @@
       if (CM.needRecordPermission || CM.needSourcePermission) {
         out.push('<div class="banner">ブラウザを開き直したので、フォルダの使用をもう一度許可してください。許可するまで写真の取得は止まっています。<button class="primary" data-act="reconnect">許可する</button></div>');
       } else if (!CM.sourceRoot) {
-        out.push('<div class="banner">まず、カメラの写真が入っている親フォルダを選んでください。<button class="primary" data-act="source">' + ICON.folder + ' 親フォルダを選ぶ</button><a class="btn" href="?demo">先にデモで試す</a></div>');
+        out.push('<div class="banner">まず、このPCの初期設定をしてください。写真の親フォルダや記録の保存先などを、まとめて決めます。<button class="primary" data-act="setup">初期設定を始める</button><button data-act="source">' + ICON.folder + ' 親フォルダだけ選ぶ</button><a class="btn" href="?demo">先にデモで試す</a></div>');
+      } else if (!CM.setupDoneAt()) {
+        out.push('<div class="banner">このPCの初期設定が終わっていません。PCごとに必要な準備(フォルダ作りや指定など)をまとめて行えます。<button class="primary" data-act="setup">初期設定を開く</button></div>');
       }
       out.push('<div class="banner hidden" id="closedNote"></div>');
     }
@@ -319,14 +354,14 @@
     const intervals = S.listNumbers(n.thumbIntervals, [0]);
 
     const mainBox = !rec ? '<div class="noimg">' + (all.length ? 'この日は写真を取得できていません(取得失敗 ' + all.length + '回)' : isToday ? 'この日はまだ写真を取得していません。<br>右の「今すぐ取得」で1枚読み込めます。' : 'この日の記録はありません') + '</div>'
-      : rec.result === 'fail' ? '<div class="noimg">撮影失敗<br><span class="muted">' + esc(rec.reason || '') + '</span></div>'
-        : '<div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(rec.file) + '"' + ledAttr(rec.leds, rec.ledChanges) + '>読み込み中…</div>';
+      : rec.result === 'fail' ? '<div class="noimg">撮影失敗<br><span class="muted">' + esc(CM.failText(rec)) + '</span></div>'
+        : '<div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(rec.file) + '"' + ledAttr(rec.leds && rec.leds.length ? rec.leds : camLeds(cam), rec.ledChanges) + '>読み込み中…</div>';
 
     // 監視範囲(写真の横の一覧)
     const ledPanel = (cam.leds && cam.leds.length)
       ? '<div class="panel" style="margin-top:12px"><h3>監視範囲' + (rec ? '<span class="muted" style="font-weight:normal">  ' + U.hm(new Date(rec.taken)) + ' の写真</span>' : '') + '</h3>' +
         ledListHtml(rec && rec.leds, rec && rec.ledChanges, !rec ? 'まだ写真がありません' : rec.result === 'fail' ? '取得に失敗したので判定していません' : 'この写真では判定していません') + '</div>'
-      : '';
+      : wholeDiffPanel(cam, rec);
 
     let thumbs = '';
     pageItems.forEach((r) => {
@@ -363,6 +398,8 @@
       (rec ? '<span class="stamp">' + U.fmtDateTime(rec.taken) + (rec.file ? '  ' + esc(rec.file) : '') + '</span>' : '') +
       '<button class="icon nav l" data-step="1" title="1つ前の写真"' + (idx < 0 || idx >= recs.length - 1 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<button class="icon nav r" data-step="-1" title="1つ後の写真"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.right + '</button>' +
+      (rec && rec.result !== 'fail' ? '<div class="mz" title="写真の上でマウスのホイール: 拡大・縮小 / ドラッグ: 動かす / ダブルクリック: 元の大きさ">' +
+        '<button data-mz="out" title="縮小">−</button><span class="mz-v">100%</span><button data-mz="in" title="拡大">+</button><button data-mz="reset" title="写真全体を出す">全体</button></div>' : '') +
       '</div>' +
       '<div class="thumbs-head"><b>時系列</b><span class="muted">' + thinned.length + '枚</span><span class="grow"></span>' +
       '<label>表示間隔 <select id="thumbInterval">' + intervals.map((v) => '<option value="' + v + '"' + (v === ui.thumbInterval ? ' selected' : '') + '>' + (v === 0 ? 'すべて' : v >= 60 && v % 60 === 0 ? (v / 60) + '時間' : v + '分') + '</option>').join('') + '</select></label>' +
@@ -388,7 +425,50 @@
       '<div class="panel" style="margin-top:12px"><h3>最近のアラート</h3>' + recentHtml + '</div>' +
       '</div></div>';
     hydrate(view);
+    applyMainZoom();
   }
+
+  /* ---------- 定期撮影の大きな写真の拡大・縮小 ----------
+     写真と監視範囲の枠を入れた箱ごと動かすので、拡大しても枠はずれない */
+  const ZOOM_MAX = 40;
+  function mainZoomBox() {
+    const box = document.querySelector('.shoot .mainimg');
+    const inner = box && box.querySelector(':scope > [data-file]');
+    return inner ? { box, inner } : null;
+  }
+  function clampZoom(z, w, h) {
+    z.s = Math.min(ZOOM_MAX, Math.max(1, z.s));
+    z.tx = Math.min(0, Math.max(w * (1 - z.s), z.tx));
+    z.ty = Math.min(0, Math.max(h * (1 - z.s), z.ty));
+    if (z.s === 1) { z.tx = 0; z.ty = 0; }
+    return z;
+  }
+  function applyMainZoom() {
+    const m = mainZoomBox();
+    const z = ui.zoom;
+    if (!m) return;
+    clampZoom(z, m.box.clientWidth, m.box.clientHeight);
+    m.inner.style.transformOrigin = '0 0';
+    m.inner.style.transform = z.s === 1 ? '' : 'translate(' + z.tx + 'px,' + z.ty + 'px) scale(' + z.s + ')';
+    m.box.classList.toggle('zoomed', z.s > 1);
+    const v = m.box.querySelector('.mz-v');
+    if (v) v.textContent = Math.round(z.s * 100) + '%';
+  }
+  /* (px, py) は箱の中の位置。そこを動かさずに倍率を変える */
+  function zoomMainAt(px, py, s) {
+    const z = ui.zoom;
+    const ns = Math.min(ZOOM_MAX, Math.max(1, s));
+    z.tx = px - (px - z.tx) * ns / z.s;
+    z.ty = py - (py - z.ty) * ns / z.s;
+    z.s = ns;
+    applyMainZoom();
+  }
+  function zoomMainCenter(f) {
+    const m = mainZoomBox();
+    if (!m) return;
+    zoomMainAt(m.box.clientWidth / 2, m.box.clientHeight / 2, ui.zoom.s * f);
+  }
+  ui.zoomMainAt = zoomMainAt;
 
   function recsSummary(recs) {
     const c = { ok: 0, alert: 0, fail: 0 };
@@ -428,8 +508,9 @@
   function firstSteps() {
     const srcDone = !!CM.sourceRoot;
     return '<div class="panel" style="max-width:720px;margin:30px auto">' +
-      '<h3 style="font-size:16px;color:var(--text)">はじめに3つだけ設定します</h3>' +
+      '<h3 style="font-size:16px;color:var(--text)">はじめに設定します</h3>' +
       '<ol style="line-height:2.2;padding-left:20px">' +
+      '<li>' + (CM.setupDoneAt() ? '✓ ' : '') + 'このPCの<b>初期設定</b>をする(PCの名前、写真の親フォルダ、記録の保存先とフォルダ作りなど) <button' + (CM.setupDoneAt() ? '' : ' class="primary"') + ' data-act="setup">初期設定を' + (CM.setupDoneAt() ? '開く' : '始める') + '</button></li>' +
       '<li>' + (srcDone ? '✓ ' : '') + 'カメラの写真が入っている<b>親フォルダ</b>を選ぶ ' + (srcDone ? '<span class="muted">(選択済み: ' + esc(CM.sourceRoot.name) + ')</span>' : '<button class="primary" data-act="source">' + ICON.folder + ' 親フォルダを選ぶ</button>') + '</li>' +
       '<li>左下の<b>「＋ 追加」</b>で、カメラごとにその中のフォルダを割り当てる <button data-act="addcam"' + (srcDone ? '' : ' disabled') + '>＋ カメラを追加</button></li>' +
       '<li>カメラの編集画面で<b>「いまの写真を基準にする」</b>を押す(基準画像との違いを見張るため)</li>' +
@@ -455,7 +536,7 @@
       '<button class="icon" data-lp="-1"' + (ui.livePage === 0 ? ' disabled' : '') + '>' + ICON.left + '</button><span class="muted">' + (ui.livePage + 1) + ' / ' + pages + '</span>' +
       '<button class="icon" data-lp="1"' + (ui.livePage >= pages - 1 ? ' disabled' : '') + '>' + ICON.right + '</button></div>' +
       (cams.length ? '<div class="live-grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' +
-        items.map((c) => '<div class="live-cell" data-livecam="' + c.id + '"><div class="cap"><span>' + c.no + ' ' + esc(c.name) + '</span><span class="muted lt">-</span></div><div class="img"><div class="noimg">読み込み中…</div></div></div>').join('') + '</div>'
+        items.map((c) => '<div class="live-cell" data-livecam="' + c.id + '" title="クリックで、このカメラの定期撮影を開きます"><div class="cap"><span>' + c.no + ' ' + esc(c.name) + '</span><span class="muted lt">-</span></div><div class="img"><div class="noimg">読み込み中…</div></div></div>').join('') + '</div>'
         : '<div class="noimg">取得中のカメラがありません</div>');
     refreshLive();
     clearInterval(ui.liveTimer);
@@ -578,7 +659,7 @@
       return '<tr class="click' + (sel ? ' sel' : '') + '" data-view="' + r.id + '"><td><input type="checkbox" data-pick="' + r.id + '"' + (sel ? ' checked' : '') + (r.file ? '' : ' disabled') + ' title="選ぶ"></td>' +
         '<td>' + U.fmtDateTime(r.taken) + '</td><td>' + (cam ? cam.no + ' ' + esc(cam.name) : '(削除したカメラ)') + '</td>' +
         '<td>' + chip(r.result, CM.resultName(r.result)) + '</td>' +
-        '<td>' + esc((r.alertTypes || []).map(CM.typeName).join(' / ') || (r.result === 'fail' ? r.reason || '' : '')) + '</td>' +
+        '<td>' + esc((r.alertTypes || []).map(CM.typeName).join(' / ') || (r.result === 'fail' ? CM.failText(r) + (r.missLimit && r.missCount < r.missLimit ? '(' + r.missLimit + '回で知らせる)' : '') : '')) + '</td>' +
         '<td>' + esc((r.leds || []).map((x) => x.name + ' ' + CM.ledStateName(x.on)).join('、')) + '</td>' +
         '<td class="muted">' + esc(r.file || '-') + '</td></tr>';
     }).join('');
@@ -632,6 +713,7 @@
       '<div class="settings">' +
       // 全般
       '<div class="panel"><h3>全般</h3><div class="form">' +
+      '<label>このPCの初期設定</label><div class="row"><span class="muted">' + (CM.setupDoneAt() ? U.fmtDateTime(CM.setupDoneAt()) + ' に済み' : 'まだです') + '</span><button data-act="setup">初期設定を開く</button><span class="muted">PCの名前、写真の親フォルダ、記録の保存先とフォルダ作り、通知の許可、監視範囲のサンプルを、まとめて確かめます</span></div>' +
       '<label>アプリ名</label><input type="text" data-f="appName" value="' + esc(d.appName) + '">' +
       '<label>写真の親フォルダ</label><div class="row"><span>' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '</span><button data-act="source">' + ICON.folder + ' 選び直す</button></div>' +
       '<label>記録の保存先</label><div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span>' +
@@ -678,7 +760,7 @@
       numRow('recordDays', '撮影記録の保存期間', '日(0は消さない)', 0, 3650) +
       numRow('alertDays', 'アラートの記録の保存期間', '日(0は消さない)', 0, 3650) +
       numRow('liveReload', 'ライブの読み直し間隔', '秒', 1, 3600) +
-      numRow('failCount', '取得失敗とみなすまでの連続回数', '回', 1, 100) +
+      numRow('nonewCount', '新しい写真がないとき、知らせるまでの連続回数', '回(カメラごとに変えられます)', 1, 1000) +
       numRow('defaultSens', 'アラートの感度の初期値', '%', 0.1, 100, 0.1) +
       numRow('pixelThreshold', '1画素を「違う」とみなす明るさの差', '(0〜255)', 1, 255) +
       numRow('renotifyMin', '同じアラートを再び知らせるまでの間', '分', 0, 1440) +
@@ -697,7 +779,7 @@
       '<div class="panel wide"><h3>初期化</h3><div class="row">' +
       '<label><input type="checkbox" id="rsSettings"> 設定(カメラ・エリア・アラートの段階など)</label>' +
       '<label><input type="checkbox" id="rsRecords" checked> 撮影記録とアラート</label>' +
-      '<label><input type="checkbox" id="rsBase"> 基準画像</label>' +
+      '<label><input type="checkbox" id="rsBase"> 基準画像と監視範囲のサンプル</label>' +
       '<span class="grow"></span><button class="danger" data-act="reset-data">選んだものを初期化する</button></div>' +
       '<div class="muted" style="margin-top:6px">選んだものを消して最初の状態に戻します。押すと確認が出ます。元の写真フォルダの写真、写真の親フォルダと記録の保存先の場所、このPCの名前はそのままです。</div></div>' +
       '</div>' +
@@ -736,6 +818,7 @@
   async function cameraModal(camId) {
     const isNew = !camId;
     const cam = isNew ? S.newCamera(CM.settings) : JSON.parse(JSON.stringify(CM.camera(camId)));
+    if (isNew) cam.alerts.change.on = true;
     const subs = await CM.listSubfolders('');
     const a = cam.alerts;
     const HELP = {
@@ -745,8 +828,11 @@
       region: '下で囲んだ範囲だけを、ひとつ前の写真と比べて',
       led: '監視範囲の点灯・消灯が変わったとき(監視範囲は下で描きます)',
     };
+    const failRowHtml = (f) => '<span class="muted">フォルダが開けないときはすぐ知らせます。新しい写真がないときは</span> ' +
+      '<input type="number" id="cFailCount" min="1" max="1000" value="' + (f.count != null ? f.count : '') + '" placeholder="' + CM.settings.numbers.nonewCount + '" aria-label="知らせるまでの回数"> ' +
+      '<span class="muted">回続いたら知らせる(空欄なら一括の設定の ' + CM.settings.numbers.nonewCount + ' 回。それまでも失敗は記録に残ります)</span>';
     const alertRow = (t) => '<label><input type="checkbox" data-al="' + t.id + '"' + (a[t.id].on ? ' checked' : '') + '> ' + t.name + '</label><div>' +
-      (t.id === 'fail' || t.id === 'led' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
+      (t.id === 'fail' ? failRowHtml(a.fail) : t.id === 'led' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
     const m = modal(
       '<h2>' + (isNew ? 'カメラを追加' : 'カメラを編集') + '</h2>' +
       '<div class="form">' +
@@ -773,8 +859,9 @@
       '<label>基準画像</label><div class="row"><span class="muted" id="cBaseInfo">' + (cam.baselineFile ? '登録済み(' + U.fmtDateTime(cam.baselineAt) + ')' : '未登録') + '</span><button id="cBase"' + (isNew ? ' disabled title="先に保存してください"' : '') + '>いまの写真を基準にする</button></div>' +
       '<label>変化を見る範囲</label><div><div class="muted" style="margin-bottom:6px">写真の上をなぞって1か所を囲みます。「指定範囲の変化」で使います。点灯・消灯を見る「監視範囲」とは別のものです。</div><div id="regionArea"><button id="cRegionLoad">いまの写真を出す</button></div>' +
       '<div class="row" style="margin-top:6px"><span class="muted" id="cRegionInfo">' + (a.region.rect ? '範囲あり' : '範囲なし') + '</span><button id="cRegionClear">範囲を消す</button></div></div>' +
-      '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>大きな画面で写真を拡大しながら、数画素の大きさまで描けます。</div>' +
-      '<div class="row"><button class="primary" id="cLedEdit">拡大画面で監視範囲を描く</button></div><div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
+      '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>大きな画面で写真を拡大しながら、数画素の大きさまで描けます。<br>描くもとにする写真(サンプル)は、最初に1回だけこのPCに残し、次からは自動で出ます。</div>' +
+      '<div class="row"><button class="primary" id="cLedEdit">拡大画面で監視範囲を描く</button><button id="cSampleTake">いまの写真をサンプルにする</button></div>' +
+      '<div class="muted" id="cSampleInfo" style="margin-top:4px">サンプル写真を確かめています…</div><div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
       '</div>' +
       '<div class="acts">' + (isNew ? '' : '<button class="danger" id="cDel">削除</button><span class="grow"></span>') + '<button id="cCancel">やめる</button><button class="primary" id="cSave">' + (isNew ? '追加する' : '保存する') + '</button></div>', true);
 
@@ -791,6 +878,7 @@
       $$('[data-al]', m).forEach((el) => { cam.alerts[el.dataset.al].on = el.checked; });
       $$('[data-sens]', m).forEach((el) => { cam.alerts[el.dataset.sens].sens = U.clampNum(el.value, 0.1, 100, cam.alerts[el.dataset.sens].sens); });
       cam.alerts.region.rect = rect;
+      { const v = parseInt($('#cFailCount', m).value, 10); cam.alerts.fail.count = isFinite(v) && v >= 1 ? Math.min(1000, v) : null; }
       cam.notify = { mode: $('#cNotify', m).value, ways: {} };
       $$('[data-cn]', m).forEach((el) => { cam.notify.ways[el.dataset.cn] = el.checked; });
       cam.leds = leds.map((l) => Object.assign({}, l, { name: (l.name || '').trim() || '監視範囲' }));
@@ -813,7 +901,12 @@
     };
     const renderLedTable = () => {
       const box = $('#ledTable', m);
-      if (!leds.length) { box.innerHTML = '<div class="muted">まだ監視範囲がありません。「拡大画面で監視範囲を描く」で描きます。</div>'; return; }
+      if (!leds.length) {
+        const chOn = $('input[data-al="change"]', m) ? $('input[data-al="change"]', m).checked : cam.alerts.change.on;
+        box.innerHTML = '<div class="muted">まだ監視範囲がありません。監視範囲を描かないときは、アラートの「前回からの大きな変化」で、前回の1枚と今回の1枚を写真全体で比べます。</div>' +
+          (chOn ? '' : '<div class="chg-note" style="margin-top:4px">いまは「前回からの大きな変化」が外れています。監視範囲を使わないなら、上で選んでください。</div>');
+        return;
+      }
       box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th></th></tr></thead><tbody>' +
         leds.map((l, i) => {
           const n = ledNow(l);
@@ -827,7 +920,7 @@
     const renderLedPrev = () => {
       const box = $('#ledPrev', m);
       if (!ledUrl) { box.innerHTML = ''; return; }
-      box.innerHTML = '<div class="fe-prev"><img src="' + ledUrl + '" alt=""></div><div class="muted" style="margin-top:4px">' + esc(ledName) + ' で測っています。</div>';
+      box.innerHTML = '<div class="fe-prev"><img src="' + ledUrl + '" alt=""></div><div class="muted" style="margin-top:4px">サンプル写真 ' + esc(ledName) + ' で測っています。</div>';
       const pv = $('.fe-prev', box);
       attachOverlay(pv, $('img', pv), null, leds.map((l) => { const n = ledNow(l); return { id: l.id, name: l.name, rect: l.rect, v: n.v, on: n.on }; }), null);
     };
@@ -845,7 +938,10 @@
         renderLedPrev();
       }
     });
-    m.addEventListener('change', (e) => { if (e.target.dataset.ledName != null) renderLedPrev(); });
+    m.addEventListener('change', (e) => {
+      if (e.target.dataset.ledName != null) renderLedPrev();
+      if (e.target.dataset.al === 'change' && !leds.length) renderLedTable();
+    });
     m.addEventListener('click', (e) => {
       const el = e.target.closest ? e.target.closest('[data-led-del]') : null;
       if (!el) return;
@@ -910,18 +1006,45 @@
       const img = $('#regionArea img', m);
       img.onload = () => setupRegion($('#regionArea canvas', m), img, rect, (r) => { rect = r; $('#cRegionInfo', m).textContent = r ? '範囲あり' : '範囲なし'; });
     };
+    /* サンプル写真(このPCの中に1枚)。あれば開いたときに自動で出す */
+    const sampleText = (info) => {
+      $('#cSampleInfo', m).textContent = info
+        ? 'サンプル写真: ' + info.src + '(' + U.fmtDateTime(info.at) + ' にこのPCに残しました)。次からもこの写真で描けます。'
+        : 'サンプル写真はまだありません。「拡大画面で監視範囲を描く」を押すと、いまの写真をサンプルとしてこのPCに残します。';
+    };
+    const useSample = (sm) => {
+      ledFile = sm.blob;
+      ledUrl = URL.createObjectURL(sm.blob);
+      ledName = sm.info.src;
+      sampleText(sm.info);
+    };
+    const takeSample = async () => {
+      let sm = null;
+      try { sm = await CM.saveSampleFromLatest(collect()); } catch (e) { tell('写真を読めませんでした。フォルダ名を確かめてください。'); return null; }
+      useSample(sm);
+      return sm;
+    };
+    const showLeds = async () => { await remeasure(); renderLedTable(); renderLedPrev(); };
+    (async () => {
+      let sm = null;
+      try { sm = await CM.sampleBlob(cam.id); } catch (e) { sm = null; }
+      if (!m.isConnected) return;
+      if (sm) { useSample(sm); await showLeds(); } else sampleText(null);
+    })();
     $('#cLedEdit', m).onclick = async () => {
-      let f = null;
-      try { f = await CM.pickFromFolder(collect()); } catch (e) { f = null; }
-      if (!f) { tell('写真を読めませんでした。フォルダ名を確かめてください。'); return; }
-      ledFile = f.file;
-      ledUrl = URL.createObjectURL(f.file);
-      ledName = f.name;
-      const res = await frameEditor({ kind: 'led', title: '監視範囲を描く(' + cam.name + ')', url: ledUrl, name: f.name, frames: leds, makeNew: (list, r) => S.newLed(list, r) });
+      if (!ledFile) {
+        if (!(await takeSample())) return;
+        toast('いまの写真をサンプルとしてこのPCに残しました', 'info');
+      }
+      const res = await frameEditor({ kind: 'led', title: '監視範囲を描く(' + cam.name + ')', url: ledUrl, name: 'サンプル写真: ' + ledName, frames: leds, makeNew: (list, r) => S.newLed(list, r) });
       if (res) leds = res;
-      await remeasure();
-      renderLedTable();
-      renderLedPrev();
+      await showLeds();
+    };
+    $('#cSampleTake', m).onclick = async () => {
+      if (ledFile && !(await ask('サンプル写真を、いまの写真に取り替えますか。描いた監視範囲はそのまま残ります。', '取り替える'))) return;
+      if (!(await takeSample())) return;
+      await showLeds();
+      toast('いまの写真をサンプルとしてこのPCに残しました', 'info');
     };
   }
 
@@ -941,12 +1064,13 @@
         '<div class="fe-head"><h2>' + esc(opts.title) + '</h2><span class="muted fe-file">' + esc(opts.name || '') + '</span><span class="grow"></span>' +
         '<div class="seg"><button data-fe-tool="draw" class="on" title="空いた所をドラッグすると' + word + 'が増えます">' + word + 'を描く</button><button data-fe-tool="pan" title="ドラッグで写真を動かします">手のひら</button></div>' +
         '<div class="fe-zoombox"><button data-fe="out" title="縮小(−キー)">−</button><span class="fe-zoom">100%</span><button data-fe="in" title="拡大(+キー)">+</button></div>' +
-        '<button data-fe="fit" title="写真全体を出す(0キー)">全体</button><button data-fe="one" title="写真の1画素を画面の1画素で出す(1キー)">等倍</button><button data-fe="sel" title="選んだ' + word + 'を大きく出す(Fキー)">選んだ' + word + 'へ</button></div>' +
+        '<button data-fe="fit" title="写真全体を出す(0キー)">全体</button><button data-fe="one" title="写真の1画素を画面の1画素で出す(1キー)">等倍</button><button data-fe="sel" title="選んだ' + word + 'を大きく出す(Fキー)">選んだ' + word + 'へ</button>' +
+        '<button class="danger" data-fe="del" title="選んだ' + word + 'を消す(Deleteキー)">選んだ' + word + 'を消す</button><button data-fe="undo" title="ひとつ前に戻す(Ctrl+Z)">元に戻す</button></div>' +
         '<div class="fe-body"><div class="fe-stage"><canvas tabindex="0" aria-label="写真"></canvas></div>' +
         '<div class="fe-side"><div class="fe-list"></div>' +
         '<div class="fe-help"><b>使い方</b><br>空いた所をドラッグ: ' + word + 'を増やす<br>' + word + 'をドラッグ: 動かす<br>角の四角をドラッグ: 大きさを変える<br>' +
         'マウスのホイール: 拡大・縮小<br>スペースを押しながらドラッグ、右ドラッグ: 写真を動かす<br>' +
-        '矢印キー: 選んだ' + word + 'を1画素ずつ動かす(Shiftで10画素)<br>Ctrl+矢印キー: 大きさを1画素ずつ変える<br>Delete: 選んだ' + word + 'を消す<br>' +
+        '矢印キー: 選んだ' + word + 'を1画素ずつ動かす(Shiftで10画素)<br>Ctrl+矢印キー: 大きさを1画素ずつ変える<br>Delete、「選んだ' + word + 'を消す」: 選んだ' + word + 'を消す<br>Ctrl+Z、「元に戻す」: 間違えた操作を戻す<br>Esc、「やめる」: 描いたものを捨てて閉じる<br>' +
         '大きく拡大すると、写真の1画素ずつに線が出ます。' + word + 'の端は画素の境目にそろいます。</div></div></div>' +
         '<div class="fe-foot"><span class="fe-info"></span><span class="grow"></span><button data-fe="cancel">やめる</button><button class="primary" data-fe="ok">決定</button></div></div>';
       document.body.appendChild(root);
@@ -959,6 +1083,24 @@
       let tool = 'draw', sel = frames.length ? frames.length - 1 : -1, drag = null, spaceDown = false, cursor = null;
       let pixCv = null, pixCtx = null;
       const ledCache = {};
+      /* 元に戻すための控え(描く・消す・動かす・大きさを変える前の形) */
+      const hist = [];
+      const snap = () => { hist.push(JSON.stringify(frames)); if (hist.length > 200) hist.shift(); };
+      const undo = () => {
+        if (!hist.length) return;
+        frames = JSON.parse(hist.pop());
+        sel = Math.min(sel, frames.length - 1);
+        changed = true;
+        refresh();
+      };
+      const delSel = () => {
+        if (sel < 0 || !frames[sel]) return;
+        snap();
+        frames.splice(sel, 1);
+        sel = Math.min(sel, frames.length - 1);
+        changed = true;
+        refresh();
+      };
 
       /* 写真の画素で表した枠(端は画素の境目) */
       const pxOf = (f) => {
@@ -1114,6 +1256,8 @@
           ctx.setLineDash([]);
         }
         $('.fe-zoom', root).textContent = Math.round(scale / D * 100) + '%';
+        $('[data-fe="del"]', root).disabled = sel < 0;
+        $('[data-fe="undo"]', root).disabled = !hist.length;
         info();
       }
 
@@ -1161,9 +1305,9 @@
         if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (er) { /* なくてよい */ } }
         if (tool === 'pan' || spaceDown || e.button === 1 || e.button === 2) { drag = { mode: 'pan', p: p, ox: ox, oy: oy }; return; }
         const h = hitHandle(sel, p);
-        if (h) { drag = { mode: 'resize', h: h, start: pxOf(frames[sel]) }; return; }
+        if (h) { drag = { mode: 'resize', h: h, start: pxOf(frames[sel]), before: JSON.stringify(frames) }; return; }
         const i = hitFrame(p);
-        if (i >= 0) { sel = i; drag = { mode: 'move', q: toImg(p), start: pxOf(frames[i]) }; refresh(); return; }
+        if (i >= 0) { sel = i; drag = { mode: 'move', q: toImg(p), start: pxOf(frames[i]), before: JSON.stringify(frames) }; refresh(); return; }
         const q = toImg(p);
         drag = { mode: 'draw', a: { x: Math.min(W, Math.max(0, q.x)), y: Math.min(H, Math.max(0, q.y)) }, p0: p, cur: null };
       };
@@ -1210,10 +1354,12 @@
           const moved = Math.abs(p.x - d.p0.x) + Math.abs(p.y - d.p0.y);
           if (!d.cur || moved < 4 * D) { sel = -1; refresh(); return; }
           const c = d.cur;
+          snap();
           frames.push(opts.makeNew(frames, { x: c.x / W, y: c.y / H, w: c.w / W, h: c.h / H }));
           sel = frames.length - 1;
           changed = true;
         }
+        if (d.before && d.before !== JSON.stringify(frames)) { hist.push(d.before); if (hist.length > 200) hist.shift(); }
         refresh();
       };
       cv.onpointercancel = () => { drag = null; draw(); };
@@ -1226,25 +1372,28 @@
 
       const typing = (e) => e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT');
       const key = (e) => {
+        if (asking || (dialogBox && dialogBox.firstChild)) return; // 確かめる画面が出ている間は、その画面にキーを渡す
         if (e.key === 'Escape') {
           // 下のカメラ編集画面まで閉じないようにする
           e.stopImmediatePropagation();
           e.preventDefault();
-          if (drag) { drag = null; draw(); } else { sel = -1; refresh(); }
+          if (drag) { drag = null; draw(); } else cancel(); // Esc は「やめる」と同じ
           return;
         }
         if (typing(e)) return;
         if (e.key === ' ') { spaceDown = true; cv.style.cursor = 'grab'; e.preventDefault(); return; }
         const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
         if (arrows[e.key] && sel >= 0) {
           e.preventDefault();
+          snap();
           const st = e.shiftKey ? 10 : 1, a = arrows[e.key], p = pxOf(frames[sel]);
           if (e.ctrlKey || e.metaKey || e.altKey) setPx(frames[sel], { x: p.x, y: p.y, w: Math.max(1, p.w + a[0] * st), h: Math.max(1, p.h + a[1] * st) });
           else setPx(frames[sel], { x: Math.min(W - p.w, Math.max(0, p.x + a[0] * st)), y: Math.min(H - p.h, Math.max(0, p.y + a[1] * st)), w: p.w, h: p.h });
           refresh();
           return;
         }
-        if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); frames.splice(sel, 1); sel = Math.min(sel, frames.length - 1); changed = true; refresh(); return; }
+        if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); delSel(); return; }
         if (e.key === '+' || e.key === '=' || e.key === ';') { zoomAt(cursor || mid(), scale * 1.25); return; }
         if (e.key === '-') { zoomAt(cursor || mid(), scale * 0.8); return; }
         if (e.key === '0') { center(fitScale()); draw(); return; }
@@ -1257,6 +1406,19 @@
       const onResize = () => { const c = { x: (cv.width / 2 - ox) / scale, y: (cv.height / 2 - oy) / scale }; sizeCanvas(); ox = cv.width / 2 - c.x * scale; oy = cv.height / 2 - c.y * scale; draw(); };
       window.addEventListener('resize', onResize);
 
+      const dialogBox = document.getElementById('dialogRoot');
+      let asking = false;
+      /* やめる: 何か変えていたら確かめてから、変えた分を捨てて閉じる */
+      const cancel = async () => {
+        if (asking) return;
+        if (changed) {
+          asking = true;
+          let ok = false;
+          try { ok = await ask('描いた' + word + 'を捨てて閉じますか。', '捨てて閉じる', { danger: true, cancelLabel: '描き続ける' }); } finally { asking = false; }
+          if (!ok) return;
+        }
+        close(null);
+      };
       const close = (result) => {
         document.removeEventListener('keydown', key, true);
         document.removeEventListener('keyup', keyUp, true);
@@ -1274,7 +1436,7 @@
           cv.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
           return;
         }
-        if (t.dataset.feDel != null) { frames.splice(+t.dataset.feDel, 1); sel = Math.min(sel, frames.length - 1); changed = true; refresh(); return; }
+        if (t.dataset.feDel != null) { sel = +t.dataset.feDel; delSel(); return; }
         if (t.dataset.feRow != null) {
           if (e.target.tagName === 'INPUT') { sel = +t.dataset.feRow; draw(); return; }
           sel = +t.dataset.feRow;
@@ -1287,12 +1449,11 @@
         else if (act === 'out') zoomAt(mid(), scale * 0.8);
         else if (act === 'fit') { center(fitScale()); draw(); }
         else if (act === 'one') zoomAt(mid(), D);
+        else if (act === 'del') delSel();
+        else if (act === 'undo') undo();
         else if (act === 'sel') { if (sel >= 0) showFrame(sel); else toast('先に' + word + 'を選んでください', 'info'); }
         else if (act === 'ok') close(frames.map((f) => Object.assign(f, { name: (f.name || '').trim() || word })));
-        else if (act === 'cancel') {
-          if (changed && !(await ask('描いた' + word + 'を捨てて閉じますか。', '捨てて閉じる', { danger: true }))) return;
-          close(null);
-        }
+        else if (act === 'cancel') cancel();
       });
       root.addEventListener('input', (e) => {
         const el = e.target;
@@ -1302,6 +1463,7 @@
         const el = e.target;
         if (el.dataset.feTh != null) {
           const f = frames[+el.dataset.feTh];
+          snap();
           f.threshold = U.clampNum(el.value, 0, 255, f.threshold);
           changed = true;
           refresh();
@@ -1366,7 +1528,83 @@
     };
   }
 
+  /* ---------- このPCの初期設定 ----------
+   * PCごとに必要な準備をまとめて行う画面。何度開いてもよい */
+  async function setupModal() {
+    const demo = !!(root.CMDemo && root.CMDemo.active);
+    const m = modal('<h2>このPCの初期設定</h2>' +
+      '<p class="muted">このPCで使うときに、1回だけ行う準備です。設定タブからいつでも開き直せます。写真の元のフォルダには何も書きません。</p>' +
+      '<div id="suBody">確かめています…</div>' +
+      '<div class="acts"><span class="grow"></span><button id="suClose">閉じる</button><button class="primary" id="suDone">初期設定を終える</button></div>', true);
+    let made = null;
+    const row = (ok, what, body) => '<tr><td class="st ' + (ok ? 'ok' : 'todo') + '">' + (ok ? '✓' : '!') + '</td><td class="what">' + what + '</td><td>' + body + '</td></tr>';
+    const draw = async () => {
+      if (!m.isConnected) return;
+      // 記録の保存先がフォルダなら、中に使うフォルダを作る(もうあれば何もしない)
+      if (CM.backend && CM.backend.mkdir) { try { made = await CM.prepareStore(); } catch (e) { made = null; } }
+      const hasN = typeof Notification !== 'undefined';
+      const perm = hasN ? Notification.permission : 'none';
+      const ledCams = CM.settings.cameras.filter((c) => c.leds && c.leds.length);
+      const infos = {};
+      for (const c of ledCams) { try { infos[c.id] = await CM.sampleInfo(c.id); } catch (e) { infos[c.id] = null; } }
+      const missing = ledCams.filter((c) => !infos[c.id]);
+      const kind = CM.backend ? CM.backend.kind : null;
+      const rows = [
+        row(!!CM.pc, 'このPCの名前', '<div class="row"><input type="text" id="suPc" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:200px"><button data-su="pc">このPCに覚えさせる</button></div><div class="muted">対応の記録に名前といっしょに付きます。</div>'),
+        row(!!CM.sourceRoot, '写真の親フォルダ', demo ? '<span class="muted">デモでは作り物のフォルダを使います。</span>'
+          : '<div class="row"><span>' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '</span><button data-su="source">' + ICON.folder + ' ' + (CM.sourceRoot ? '選び直す' : '選ぶ') + '</button></div><div class="muted">カメラの写真が入っている親フォルダです。読むだけで、書き込みません。</div>'),
+        row(!!CM.backend, '記録の保存先', demo ? '<span class="muted">デモではページの中に置き、閉じると消えます。</span>'
+          : '<div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span><button data-su="store-folder">' + ICON.folder + ' このPCのフォルダを選ぶ</button><button data-su="store-browser"' + (kind === 'browser' ? ' disabled' : '') + '>ブラウザの中にする</button></div><div class="muted">記録・アラート・基準画像・サンプル写真を置きます。このPCの中のフォルダを選んでください(共有フォルダは選ばないでください)。</div>'),
+        row(kind !== 'folder' || !!made, '記録用のフォルダ', kind === 'folder'
+          ? (made ? '<span>保存先の中に ' + made.map(esc).join('・') + ' のフォルダを作ってあります。</span>' : '<div class="row"><span class="muted">まだ作れていません。</span><button data-su="mkdir">フォルダを作る</button></div>')
+          : '<span class="muted">' + (demo ? 'デモでは作りません。' : 'ブラウザの中に置くので、作るフォルダはありません。') + '</span>'),
+        row(!hasN || perm === 'granted' || !CM.settings.notify.desktop.on, 'パソコンの通知', !hasN ? '<span class="muted">このブラウザは通知を出せません。</span>'
+          : '<div class="row"><span>' + (perm === 'granted' ? '許可されています' : perm === 'denied' ? 'ブラウザで止められています(ブラウザのサイトの設定で変えられます)' : 'まだ許可していません') + '</span>' +
+            (perm === 'default' ? '<button data-su="notify">通知を許可する</button>' : '') + '</div><div class="muted">知らせ方で「パソコンの通知」を使うときだけ必要です(いまは' + (CM.settings.notify.desktop.on ? '使う' : '使わない') + '設定)。</div>'),
+        row(!missing.length, '監視範囲のサンプル', !ledCams.length
+          ? '<span class="muted">監視範囲を使うカメラはまだありません。カメラの編集画面で最初に描くとき、サンプル写真をこのPCに残します。</span>'
+          : '<div>' + ledCams.map((c) => esc(c.name) + ': ' + (infos[c.id] ? 'あり(' + esc(infos[c.id].src) + ')' : '<b>まだ</b>')).join('<br>') + '</div>' +
+            (missing.length ? '<div class="row" style="margin-top:6px"><button data-su="samples">まだの ' + missing.length + ' 台は、いまの写真で残す</button></div>' : '') +
+            '<div class="muted">監視範囲を描くもとにする写真です。このPCの中にだけ置きます。</div>'),
+      ];
+      $('#suBody', m).innerHTML = '<table class="list su-list"><tbody>' + rows.join('') + '</tbody></table>';
+    };
+    m.addEventListener('click', async (e) => {
+      const b = e.target.closest ? e.target.closest('[data-su]') : null;
+      if (!b) return;
+      const k = b.dataset.su;
+      try {
+        if (k === 'pc') {
+          const v = $('#suPc', m).value.trim();
+          if (!v) { tell('PCの名前を入れてください。'); return; }
+          CM.setPc(v);
+          toast('このPCの名前を「' + v + '」にしました', 'info');
+        }
+        if (k === 'source') await CM.chooseSourceFolder();
+        if (k === 'store-folder') { await CM.setStorage('folder'); ui.draft = null; }
+        if (k === 'store-browser') { await CM.setStorage('browser'); ui.draft = null; }
+        if (k === 'mkdir') await CM.prepareStore();
+        if (k === 'notify') await Notification.requestPermission();
+        if (k === 'samples') {
+          let ng = 0;
+          for (const c of CM.settings.cameras.filter((x) => x.leds && x.leds.length)) {
+            if (await CM.sampleInfo(c.id)) continue;
+            try { await CM.saveSampleFromLatest(c); } catch (er) { ng++; }
+          }
+          if (ng) toast(ng + ' 台は写真を読めませんでした。カメラのフォルダを確かめてください。', 'fail', { seconds: 6 });
+        }
+      } catch (err) {
+        if (!(err && err.name === 'AbortError')) toast('うまくいきませんでした: ' + err.message, 'fail', { seconds: 6 });
+      }
+      await draw();
+    });
+    $('#suClose', m).onclick = () => { closeModal(); render(); };
+    $('#suDone', m).onclick = () => { CM.markSetupDone(); closeModal(); render(); toast('このPCの初期設定を終えました', 'info'); };
+    await draw();
+  }
+
   async function deleteCamera(id) {
+    try { await CM.removeSample(id); } catch (e) { /* 無ければよい */ }
     const next = JSON.parse(JSON.stringify(CM.settings));
     next.cameras = next.cameras.filter((c) => c.id !== id);
     await CM.applySettings(next);
@@ -1390,7 +1628,7 @@
     const rec = await CM.capture(cam, Date.now());
     if (!rec) return;
     if (ui.camId === id) { ui.day = U.ymd(new Date()); ui.recId = rec.id; ui.thumbPage = 0; }
-    if (rec.result === 'fail') toast(cam.name + ': 撮影失敗(' + rec.reason + ')', 'fail', { seconds: 6 });
+    if (rec.result === 'fail') toast(cam.name + ': 撮影失敗(' + CM.failText(rec) + ')', 'fail', { seconds: 6 });
     else toast(cam.name + ': 取得しました(' + rec.file + ')', 'info');
     render();
   }
@@ -1492,6 +1730,7 @@
         if (a === 'reconnect') await CM.reconnect();
         if (a === 'source') { await CM.chooseSourceFolder(); toast('親フォルダ「' + CM.sourceRoot.name + '」を選びました', 'info'); render(); }
         if (a === 'addcam') guardSource(() => cameraModal(null));
+        if (a === 'setup') setupModal();
         if (a === 'store-browser') { await CM.setStorage('browser'); toast('記録の保存先をブラウザの中にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
         if (a === 'store-folder') { await CM.setStorage('folder'); toast('記録の保存先を「' + CM.backend.handle.name + '」にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
       } catch (err) {
@@ -1502,11 +1741,57 @@
     });
 
     const view = $('#view');
+    // 定期撮影の大きな写真: ホイールで拡大・縮小、ドラッグで動かす、ダブルクリックで元に戻す
+    view.addEventListener('wheel', (e) => {
+      const box = e.target.closest && e.target.closest('.shoot .mainimg');
+      if (!box || !mainZoomBox()) return;
+      e.preventDefault();
+      const r = box.getBoundingClientRect();
+      zoomMainAt(e.clientX - r.left, e.clientY - r.top, ui.zoom.s * (e.deltaY < 0 ? 1.25 : 0.8));
+    }, { passive: false });
+    view.addEventListener('dblclick', (e) => {
+      const box = e.target.closest && e.target.closest('.shoot .mainimg');
+      if (!box || e.target.closest('button')) return;
+      ui.zoom = { s: 1, tx: 0, ty: 0 };
+      applyMainZoom();
+    });
+    let pan = null;
+    view.addEventListener('pointerdown', (e) => {
+      const box = e.target.closest && e.target.closest('.shoot .mainimg');
+      if (!box || e.target.closest('button') || ui.zoom.s <= 1 || e.button > 0) return;
+      pan = { x: e.clientX, y: e.clientY, tx: ui.zoom.tx, ty: ui.zoom.ty };
+      box.classList.add('panning');
+      e.preventDefault();
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!pan) return;
+      ui.zoom.tx = pan.tx + e.clientX - pan.x;
+      ui.zoom.ty = pan.ty + e.clientY - pan.y;
+      applyMainZoom();
+    });
+    window.addEventListener('pointerup', () => {
+      if (!pan) return;
+      pan = null;
+      const m = mainZoomBox();
+      if (m) m.box.classList.remove('panning');
+    });
+
     view.addEventListener('click', async (e) => {
       const t = e.target;
+      const live = t.closest && t.closest('[data-livecam]');
+      if (live) { // ライブのカメラをクリック: そのカメラの定期撮影へ
+        selectCamQuiet(live.dataset.livecam);
+        ui.day = U.ymd(new Date());
+        await setTab('shoot');
+        return;
+      }
       if (t.matches && t.matches('input[data-pick]')) return; // 一覧のチェックは選ぶだけ(開かない)
       const btn = t.closest('button, [data-rec], [data-seg], [data-alertrow], [data-view]');
       if (!btn) return;
+      if (btn.dataset.mz) {
+        if (btn.dataset.mz === 'reset') { ui.zoom = { s: 1, tx: 0, ty: 0 }; applyMainZoom(); } else zoomMainCenter(btn.dataset.mz === 'in' ? 1.25 : 0.8);
+        return;
+      }
       if (btn.dataset.hview) { ui.hist.view = btn.dataset.hview; localStorage.setItem('cm.histView', ui.hist.view); render(); return; }
       const cam = selectedCam();
       // 定期撮影

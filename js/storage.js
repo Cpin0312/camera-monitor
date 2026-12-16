@@ -127,6 +127,10 @@
         await w.write(blob);
         await w.close();
       },
+      /* 中のフォルダを作る(もうあれば何もしない) */
+      async mkdir(dir) {
+        await walkDir(dirHandle, dir.split('/'), true);
+      },
       async list(dir) {
         try {
           const d = await walkDir(dirHandle, dir.split('/'), false);
