@@ -210,15 +210,11 @@
       cam.interval = i === 0 ? 1 : 5;
       cam.alerts.change.on = true;
       cam.alerts.change.sens = 5;
-      cam.alerts.baseline.sens = 5;
-      cam.alerts.baseline.on = i !== 2;
-      if (i === 1) { cam.alerts.region.on = true; cam.alerts.region.rect = { x: 0.3, y: 0.4, w: 0.4, h: 0.45 }; }
       if (c.panel) {
         // LEDの検査枠を3つ置いておく(枠はランプより3画素ずつ広い)
         cam.areaId = 'area_c';
         cam.interval = 2;
         cam.alerts.change.on = false;
-        cam.alerts.baseline.on = false;
         cam.alerts.led.on = true;
         cam.leds = LEDS.map((l, k) => ({
           id: l.id, name: l.name, threshold: 80,
@@ -243,14 +239,6 @@
     CM.silent = true;
     const now = Date.now();
     const from = slotOf(now - 3 * 3600000);
-    // 基準画像は3時間前の、誰も写っていない写真
-    for (const cam of CM.settings.cameras) {
-      const ci = cam.no - 1;
-      let t = from;
-      while (visitor(ci, t) || !exists(ci, t)) t -= STEP;
-      DemoClock.offset = t;
-      await CM.setBaselineFromLatest(cam);
-    }
     for (let t = from; t <= now - STEP; t += 10 * 60000) {
       DemoClock.offset = t + 5000;
       for (const cam of CM.settings.cameras) await CM.capture(cam, t);

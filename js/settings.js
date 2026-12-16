@@ -5,10 +5,11 @@
   const ALERT_TYPES = [
     { id: 'fail', name: '取得失敗' },
     { id: 'change', name: '前回からの大きな変化' },
-    { id: 'baseline', name: '基準画像との違い' },
-    { id: 'region', name: '指定範囲の変化' },
     { id: 'led', name: '監視範囲の点灯・消灯' },
   ];
+
+  // 前の版にあったアラートの種類。古い記録を表示するときだけ使う
+  const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化' };
 
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
 
@@ -40,8 +41,6 @@
     return {
       fail: { on: true, count: null }, // count: 新しい写真がないとき何回続いたら知らせるか。null は一括の設定に従う
       change: { on: false, sens: sens },
-      baseline: { on: true, sens: sens },
-      region: { on: false, sens: sens, rect: null },
       led: { on: true },
     };
   }
@@ -155,8 +154,9 @@
       const base = newCamera({ numbers: out.numbers, cameras: [], areas: out.areas });
       const cam = Object.assign(base, c);
       const da = defaultCameraAlerts(out.numbers.defaultSens);
-      cam.alerts = Object.assign({}, da, c.alerts || {});
-      for (const k of Object.keys(da)) cam.alerts[k] = Object.assign({}, da[k], cam.alerts[k] || {});
+      cam.alerts = {};
+      for (const k of Object.keys(da)) cam.alerts[k] = Object.assign({}, da[k], (c.alerts && c.alerts[k]) || {});
+      delete cam.baselineFile; delete cam.baselineAt; // 基準画像は前の版の機能
       const fc = parseInt(cam.alerts.fail.count, 10);
       cam.alerts.fail.count = isFinite(fc) && fc >= 1 ? Math.min(1000, fc) : null;
       cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
@@ -177,7 +177,7 @@
     return Math.max(1, c != null ? c : (numbers && numbers.nonewCount) || 1);
   }
 
-  const api = { nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

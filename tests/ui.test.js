@@ -533,8 +533,7 @@ async function firstRun() {
   check($$(w, '.thumb:not(.blank)').length === 1, '取得した写真が時系列に出る');
   check(/前回の写真との比較/.test(text(w, '#view')) && /最初の1枚/.test(text(w, '#view')), '監視範囲がないと、前回の写真との比較が出る');
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
-  click(w, $(w, '#cBase'), '基準にする'); await sleep(500);
-  check(/登録済み/.test(text(w, '#cBaseInfo')), '基準画像を登録できる');
+  check(!$(w, '#cBase') && !$(w, '#regionArea') && !/基準画像|変化を見る範囲|指定範囲の変化/.test(text(w, '.modal')), '編集画面に基準画像と変化を見る範囲はない');
   click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);
   // 記録が残るか(開き直し)
   const recs = await w.CMStorage.browserBackend().list('records');

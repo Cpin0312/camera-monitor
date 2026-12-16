@@ -58,7 +58,8 @@ test('設定の補完', () => {
   const s = S.normalize({ cameras: [{ id: 'c1', no: 3, name: 'X', alerts: { change: { on: true } } }], stages: [{ id: 's', name: 'A', color: '#fff', done: false }] });
   assert.strictEqual(s.cameras[0].alerts.change.on, true);
   assert.strictEqual(s.cameras[0].alerts.change.sens, s.numbers.defaultSens);
-  assert.strictEqual(s.cameras[0].alerts.baseline.on, true);
+  assert.strictEqual(s.cameras[0].alerts.baseline, undefined, '基準画像のアラートはない');
+  assert.strictEqual(S.normalize({ cameras: [{ id: 'c', alerts: { region: { on: true } } }] }).cameras[0].alerts.region, undefined, '前の版の「指定範囲の変化」は読み込むと消える');
   assert.ok(s.stages.some((x) => x.done), '対応済の段階がひとつはある');
   assert.deepStrictEqual(S.listNumbers('0, 30、60 x', [1]), [0, 30, 60]);
 });

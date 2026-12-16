@@ -21,7 +21,6 @@
     days: new Map(),      // 'YYYY-MM-DD' -> 撮影記録の配列
     alerts: [],           // 読み込んだアラートすべて
     rt: {},               // カメラごとの動いている状態
-    baselineGray: {},
     user: localStorage.getItem('cm.user') || '',  // 前回、対応を記録した人の名前(このPCのブラウザが覚える)
     pc: localStorage.getItem('cm.pc') || '',      // このPCの名前(PCごとに一度だけ入力してもらう)
     listeners: {},
@@ -38,7 +37,7 @@
   CM.camera = (id) => CM.settings.cameras.find((c) => c.id === id) || null;
   CM.area = (id) => CM.settings.areas.find((a) => a.id === id) || null;
   CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
-  CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: id }).name;
+  CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: S.OLD_ALERT_NAMES[id] || id }).name;
   CM.runtime = function (id) {
     if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, busy: false, last: null };
     return CM.rt[id];
@@ -146,7 +145,7 @@
         if (t != null) await to.writeText(dir + '/' + name, t);
       }
     }
-    for (const dir of ['baseline', 'samples']) {
+    for (const dir of ['samples']) {
       for (const name of await from.list(dir)) {
         const b = await from.readBlob(dir + '/' + name);
         if (b) await to.writeBlob(dir + '/' + name, b);
@@ -169,7 +168,6 @@
       } catch (e) { console.warn('アラートの記録を読めません', name, e); }
     }
     CM.alerts.sort((a, b) => b.at - a.at);
-    CM.baselineGray = {};
     CM.rt = {};
     const today = new Date();
     const yesterday = new Date(today.getTime() - 86400000);
@@ -386,39 +384,6 @@
   CM.ledStateName = (on) => (on ? '点灯' : '消灯');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
-  async function baselineGray(cam) {
-    if (CM.baselineGray[cam.id] !== undefined) return CM.baselineGray[cam.id];
-    let g = null;
-    if (cam.baselineFile) {
-      const b = await CM.backend.readBlob('baseline/' + cam.baselineFile);
-      if (b) { try { g = await toGray(b); } catch (e) { g = null; } }
-    }
-    CM.baselineGray[cam.id] = g;
-    return g;
-  }
-
-  CM.baselineUrl = async function (cam) {
-    if (!cam.baselineFile || !CM.backend) return null;
-    const b = await CM.backend.readBlob('baseline/' + cam.baselineFile);
-    return b ? URL.createObjectURL(b) : null;
-  };
-
-  /* いまの写真を基準画像にする。基準画像は記録の保存先にカメラごとに1枚だけ置く */
-  CM.setBaselineFromLatest = async function (cam) {
-    const f = await pickFromFolder(cam);
-    if (!f) throw new Error('フォルダに写真がありません');
-    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
-    const name = 'camera' + cam.no + '.' + ext;
-    if (cam.baselineFile && cam.baselineFile !== name) await CM.backend.remove('baseline/' + cam.baselineFile);
-    await CM.backend.writeBlob('baseline/' + name, f.file);
-    cam.baselineFile = name;
-    cam.baselineAt = CM.now();
-    delete CM.baselineGray[cam.id];
-    await CM.saveSettings();
-    CM.emit('change');
-    return name;
-  };
-
   /* ---------- 取得とアラート判定 ---------- */
   CM.capture = async function (cam, planned) {
     const r = CM.runtime(cam.id);
@@ -473,17 +438,6 @@
             const d = U.diffPercent(gray, r.prevGray, GW, GH, th);
             rec.diffs.change = round1(d);
             if (a.change.on && d >= a.change.sens) rec.alertTypes.push('change');
-            if (a.region.rect) {
-              const dr = U.diffPercent(gray, r.prevGray, GW, GH, th, a.region.rect);
-              rec.diffs.region = round1(dr);
-              if (a.region.on && dr != null && dr >= a.region.sens) rec.alertTypes.push('region');
-            }
-          }
-          const bg = await baselineGray(cam);
-          if (bg) {
-            const db = U.diffPercent(gray, bg, GW, GH, th);
-            rec.diffs.baseline = round1(db);
-            if (a.baseline.on && db >= a.baseline.sens) rec.alertTypes.push('baseline');
           }
           r.prevGray = gray;
         }
@@ -554,7 +508,6 @@
       id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
       type: type, at: rec.taken, diff: type === 'fail' ? null : rec.diffs[type],
       reason: type === 'fail' ? CM.failText(rec) : type === 'led' ? CM.ledChangesText(rec.ledChanges) : null, file: rec.file,
-      rect: type === 'region' ? cam.alerts.region.rect : null,
       leds: type === 'led' ? rec.leds : undefined,
       ledChanges: type === 'led' ? rec.ledChanges : undefined,
       stageId: stage.id,
@@ -585,7 +538,7 @@
    * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
   /* ---------- このPCの初期設定 ----------
    * 記録の保存先がフォルダなら、中に使うフォルダを作っておく。作ったフォルダの名前を返す */
-  CM.STORE_DIRS = ['records', 'alerts', 'baseline', 'samples'];
+  CM.STORE_DIRS = ['records', 'alerts', 'samples'];
   CM.prepareStore = async function () {
     const b = CM.backend;
     if (!b || !b.mkdir) return [];
@@ -641,13 +594,11 @@
       for (const n of await b.list('baseline')) await b.remove('baseline/' + n);
       for (const n of await b.list('samples')) await b.remove('samples/' + n);
       CM.settings.cameras.forEach((c) => { delete c.baselineFile; delete c.baselineAt; });
-      CM.baselineGray = {};
-    }
+      }
     if (what.settings) {
       CM.settings = S.normalize(null);
       CM.rt = {};
-      CM.baselineGray = {};
-    }
+      }
     await CM.saveSettings();
     CM.emit('change');
   };
@@ -807,11 +758,11 @@
   };
 
   CM.recordsCsv = function (records) {
-    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '基準との差%', '範囲の差%', '監視範囲(明るさ)']];
+    const rows = [['カメラ番号', 'カメラ名', '予定の時刻', '取得した時刻', '結果', 'ファイル名', '失敗した理由', 'アラート', '前回との差%', '監視範囲(明るさ)']];
     for (const r of records) {
       const cam = CM.camera(r.cameraId) || {};
       rows.push([cam.no, cam.name, U.fmtDateTime(r.planned), U.fmtDateTime(r.taken), resultName(r.result), r.file || '', r.reason || '',
-        (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'), val(r.diffs, 'baseline'), val(r.diffs, 'region'),
+        (r.alertTypes || []).map(CM.typeName).join(' / '), val(r.diffs, 'change'),
         (r.leds || []).map((x) => x.name + ':' + CM.ledStateName(x.on) + '(' + x.v + ')').join(' ')]);
     }
     return U.toCsv(rows);
