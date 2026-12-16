@@ -242,6 +242,15 @@ table.hlist td { padding: 6px 8px; font-variant-numeric: tabular-nums; }
 .fe-tbl tr[data-fe-row] { cursor: pointer; }
 .fe-tbl tr.sel td { background: rgba(47,124,246,.22); }
 .fe-tbl .mono { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+/* 一覧の列幅(見出しの右端をドラッグ) */
+table.list th { position: sticky; }
+table.list th .colr { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 2; }
+table.list th .colr:hover, body.colr-drag table.list th .colr:hover { background: var(--blue-soft); }
+table.list.colr-fixed { table-layout: fixed; min-width: 0; }
+table.list.colr-fixed th, table.list.colr-fixed td { box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+table.list.colr-fixed td input, table.list.colr-fixed td select { max-width: 100%; }
+:has(> table.list.colr-fixed) { overflow-x: auto; }
+body.colr-drag, body.colr-drag * { cursor: col-resize !important; user-select: none; }
 .fe-help { font-size: 12px; line-height: 1.7; color: var(--sub); border-top: 1px solid var(--line); padding-top: 8px; }
 .fe-help b { color: var(--text); }
 .fe-info { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; white-space: pre; overflow: hidden; text-overflow: ellipsis; }

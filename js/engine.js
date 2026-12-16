@@ -145,12 +145,6 @@
         if (t != null) await to.writeText(dir + '/' + name, t);
       }
     }
-    for (const dir of ['samples']) {
-      for (const name of await from.list(dir)) {
-        const b = await from.readBlob(dir + '/' + name);
-        if (b) await to.writeBlob(dir + '/' + name, b);
-      }
-    }
   }
 
   CM.loadAll = async function () {
@@ -384,6 +378,22 @@
   CM.ledStateName = (on) => (on ? '点灯' : '消灯');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
+  /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
+     読めなければ(または表示中のものがなければ)フォルダのいちばん新しい写真 */
+  CM.shownPhoto = async function (cam, rec) {
+    if (rec && rec.file) {
+      try {
+        const f = await CM.readSourceFile(cam, rec.file);
+        if (f) return { blob: f, name: rec.file, at: rec.taken, shown: true };
+      } catch (e) { /* 次へ */ }
+    }
+    try {
+      const f = await pickFromFolder(cam);
+      if (f) return { blob: f.file, name: f.name, at: f.lastModified, shown: false };
+    } catch (e) { /* 読めない */ }
+    return null;
+  };
+
   /* ---------- 取得とアラート判定 ---------- */
   CM.capture = async function (cam, planned) {
     const r = CM.runtime(cam.id);
@@ -534,11 +544,9 @@
     CM.emit('change');
   };
 
-  /* 初期化。what.settings / what.records / what.baselines のうち真のものを消す。
-   * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
   /* ---------- このPCの初期設定 ----------
    * 記録の保存先がフォルダなら、中に使うフォルダを作っておく。作ったフォルダの名前を返す */
-  CM.STORE_DIRS = ['records', 'alerts', 'samples'];
+  CM.STORE_DIRS = ['records', 'alerts'];
   CM.prepareStore = async function () {
     const b = CM.backend;
     if (!b || !b.mkdir) return [];
@@ -548,40 +556,8 @@
   CM.setupDoneAt = () => Number(localStorage.getItem('cm.setupAt')) || null;
   CM.markSetupDone = () => localStorage.setItem('cm.setupAt', String(CM.now()));
 
-  /* ---------- 監視範囲のサンプル写真 ----------
-   * 監視範囲を描くもとにする写真。カメラごとに1枚、記録の保存先(このPCの中)の samples/ に置く。
-   * 設定には入れないので、設定を別のPCへ写してもサンプルは付いていかない */
-  CM.sampleInfo = async function (camId) {
-    if (!CM.backend) return null;
-    const t = await CM.backend.readText('samples/' + camId + '.json');
-    if (!t) return null;
-    try { return JSON.parse(t); } catch (e) { return null; }
-  };
-  CM.sampleBlob = async function (camId) {
-    const info = await CM.sampleInfo(camId);
-    if (!info) return null;
-    const b = await CM.backend.readBlob('samples/' + info.file);
-    return b ? { info: info, blob: b } : null;
-  };
-  /* いまの写真をサンプルにする */
-  CM.saveSampleFromLatest = async function (cam) {
-    const f = await pickFromFolder(cam);
-    if (!f) throw new Error('フォルダに写真がありません');
-    const ext = ((f.name.split('.').pop() || 'jpg').toLowerCase()).replace(/[^a-z0-9]/g, '') || 'jpg';
-    const old = await CM.sampleInfo(cam.id);
-    const file = cam.id + '.' + ext;
-    if (old && old.file !== file) await CM.backend.remove('samples/' + old.file);
-    await CM.backend.writeBlob('samples/' + file, f.file);
-    const info = { file: file, src: f.name, at: CM.now() };
-    await CM.backend.writeText('samples/' + cam.id + '.json', JSON.stringify(info));
-    return { info: info, blob: f.file };
-  };
-  CM.removeSample = async function (camId) {
-    const info = await CM.sampleInfo(camId);
-    if (info) await CM.backend.remove('samples/' + info.file);
-    await CM.backend.remove('samples/' + camId + '.json');
-  };
-
+  /* 初期化。what.settings / what.records のうち真のものを消す。
+   * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
   CM.resetData = async function (what) {
     const b = CM.backend;
     if (what.records) {
@@ -590,15 +566,10 @@
       CM.alerts = [];
       Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, last: null }); });
     }
-    if (what.baselines) {
-      for (const n of await b.list('baseline')) await b.remove('baseline/' + n);
-      for (const n of await b.list('samples')) await b.remove('samples/' + n);
-      CM.settings.cameras.forEach((c) => { delete c.baselineFile; delete c.baselineAt; });
-      }
     if (what.settings) {
       CM.settings = S.normalize(null);
       CM.rt = {};
-      }
+    }
     await CM.saveSettings();
     CM.emit('change');
   };
