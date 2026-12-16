@@ -96,6 +96,24 @@ async function demoRun() {
   await sleep(1500);
   check($$(w, '.cam-item').length === 5, 'カメラが5台並ぶ');
   {
+    // 上の帯: 最新3件のアラートを1件ずつ順に出す
+    const latest = w.CM.alerts.slice().sort((a, b) => b.at - a.at).slice(0, 3).map((a) => a.id);
+    const tk = $(w, '#alertTicker [data-tick-alert]');
+    check(!/デモで動いています。写真は作り物/.test(text(w, '#banners')) && /デモ/.test(text(w, '#banners .demo-tag')), 'デモの帯の文は「デモ」の印だけにする');
+    check(!!tk && tk.dataset.tickAlert === latest[0] && /最新のアラート 1\/3/.test(text(w, '#alertTicker')), '帯にいちばん新しいアラートを1件だけ出す: ' + text(w, '#alertTicker'));
+    check($$(w, '#alertTicker [data-tick-alert]').length === 1, '一度に出すのは1件');
+    check(w.CM.settings.numbers.tickerCount === 3 && w.CM.settings.numbers.tickerSec === 5, '件数と秒数は設定(初期値 3件・5秒)');
+    const seen = [];
+    w.CM.settings.numbers.tickerSec = 1; w.CMUI.tickNext();
+    for (let k = 0; k < 4; k++) { seen.push($(w, '#alertTicker [data-tick-alert]').dataset.tickAlert); await sleep(1100); }
+    check(seen[0] === latest[0] && seen[1] === latest[1] && seen[2] === latest[2] && seen[3] === latest[0], '数秒ごとに次の件へ、3件目のあとは最初に戻る: ' + seen.map((s) => latest.indexOf(s) + 1).join('→'));
+    w.CM.settings.numbers.tickerSec = 5; w.CMUI.tickNext();
+    const id = $(w, '#alertTicker [data-tick-alert]').dataset.tickAlert;
+    click(w, $(w, '#alertTicker [data-tick-alert]'), '帯のアラート'); await sleep(400);
+    check($(w, '.tab.sel') && $(w, '.tab.sel').dataset.tab === 'alert' && $(w, '[data-alertrow].sel') && $(w, '[data-alertrow].sel').dataset.alertrow === id, '帯のアラートを押すとアラートタブでそのアラートが開く');
+    click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
+  }
+  {
     // 新しい写真がないときは、決めた回数(初期値3回)続いたら知らせる
     const all4 = [];
     for (let d = 0; d < 3; d++) all4.push(...w.CM.recordsFor('demo_cam4', w.CMUtil.ymd(new Date(Date.now() - d * 86400000))));

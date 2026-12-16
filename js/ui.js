@@ -288,7 +288,7 @@
   function renderBanners() {
     const out = [];
     if (root.CMDemo && root.CMDemo.active) {
-      out.push('<div class="banner demo">デモで動いています。写真は作り物で、記録はページを閉じると消えます。' + (root.CM_FORCE_DEMO ? '' : '<a class="btn" href="' + location.pathname + '">デモを終えて自分のフォルダで使う</a>') + '</div>');
+      out.push('<div class="banner demo"><span class="demo-tag" title="デモで動いています。写真は作り物で、記録はページを閉じると消えます。">デモ</span>' + tickerHtml() + (root.CM_FORCE_DEMO ? '' : '<a class="btn" href="' + location.pathname + '">デモを終えて自分のフォルダで使う</a>') + '</div>');
     } else if (!ST.supported) {
       out.push('<div class="banner error">このブラウザではフォルダを読めません。Google Chrome か Microsoft Edge で開いてください。<a class="btn" href="?demo">デモで試す</a></div>');
     } else {
@@ -300,9 +300,60 @@
         out.push('<div class="banner">このPCの初期設定が終わっていません。PCごとに必要な準備(フォルダ作りや指定など)をまとめて行えます。<button class="primary" data-act="setup">初期設定を開く</button></div>');
       }
       out.push('<div class="banner hidden" id="closedNote"></div>');
+      if (tickerCount() > 0 && CM.alerts.length) out.push('<div class="banner ticker-b">' + tickerHtml() + '</div>');
     }
     $('#banners').innerHTML = out.join('');
+    tickRender();
   }
+
+  /* ---- 上の帯: 最新のアラートを1件ずつ、数秒ごとに替えて出す(終わったら最初に戻る) ---- */
+  const tick = { i: 0, timer: null, shownId: null };
+  function tickerCount() { return Math.max(0, Math.floor(Number(CM.settings.numbers.tickerCount) || 0)); }
+  function tickerItems() {
+    const n = tickerCount();
+    if (!n) return [];
+    return CM.alerts.filter((a) => !a.test).slice().sort((a, b) => b.at - a.at).slice(0, n);
+  }
+  function tickerHtml() {
+    if (!tickerCount()) return '<span class="ticker grow"></span>';
+    return '<div class="ticker grow" id="alertTicker" aria-live="polite"></div>';
+  }
+  function tickRender() {
+    const box = $('#alertTicker');
+    if (!box) return;
+    const items = tickerItems();
+    if (!items.length) { box.innerHTML = '<span class="muted">アラートはまだありません</span>'; tick.shownId = null; return; }
+    if (tick.i >= items.length) tick.i = 0;
+    const a = items[tick.i];
+    const st = CM.settings.stages.find((s) => s.id === a.stageId);
+    const same = tick.shownId === a.id;
+    box.innerHTML = '<button class="tick-item' + (same ? '' : ' fade') + '" data-tick-alert="' + esc(a.id) + '" title="押すとこのアラートを開きます">' +
+      '<span class="tick-n">最新のアラート ' + (tick.i + 1) + '/' + items.length + '</span>' +
+      '<span class="tick-at">' + U.fmtDateTime(a.at) + '</span>' +
+      '<span class="tick-msg">' + esc(CM.alertMessage(a)) + '</span>' +
+      (st ? stageChip(st.id) : '') + '</button>';
+    tick.shownId = a.id;
+  }
+  function tickNext() {
+    clearTimeout(tick.timer);
+    const sec = Math.max(1, Number(CM.settings.numbers.tickerSec) || 5);
+    tick.timer = setTimeout(() => {
+      const items = tickerItems();
+      if (items.length) tick.i = (tick.i + 1) % items.length;
+      tickRender();
+      tickNext();
+    }, sec * 1000);
+  }
+  ui.tickNext = () => { tickRender(); tickNext(); };
+  ui.tickState = tick;
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-tick-alert]') : null;
+    if (!b) return;
+    ui.alertSel = b.dataset.tickAlert;
+    ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = '';
+    setTab('alert');
+  });
+  setTimeout(tickNext, 0);
 
   function renderSide() {
     const cams = sortedCams();
@@ -811,6 +862,8 @@
       numRow('pixelThreshold', '1画素を「違う」とみなす明るさの差', '(0〜255)', 1, 255) +
       numRow('renotifyMin', '同じアラートを再び知らせるまでの間', '分', 0, 1440) +
       numRow('recentAlerts', '最近のアラートの表示件数', '件', 1, 50) +
+      numRow('tickerCount', '上の帯で順に出す最新のアラート', '件(0は出さない)', 0, 20) +
+      numRow('tickerSec', '上の帯のアラートを替える間隔', '秒', 1, 600) +
       numRow('thumbs', '時系列のサムネイル枚数(1ページ)', '枚', 1, 60) +
       textRow('thumbIntervals', '時系列の表示間隔の選択肢', '分、カンマ区切り。0はすべて') +
       numRow('timelineMin', 'タイムラインの1目盛り', '分', 5, 1440) +
