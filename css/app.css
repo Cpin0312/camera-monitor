@@ -289,7 +289,10 @@ body.colr-drag, body.colr-drag * { cursor: col-resize !important; user-select: n
 .live-cell { cursor: pointer; }
 .live-cell:hover { border-color: var(--blue); }
 /* 定期撮影の大きな写真の拡大・縮小 */
-.mainimg > [data-file] { will-change: transform; }
+/* 動かしている間だけ軽くし、止まったら元の写真から描き直す(拡大した絵を引き伸ばさない) */
+.mainimg.panning > [data-file] { will-change: transform; }
+/* 写真の1画素が画面で2画素以上になったら、ぼかさず画素のまま見せる(監視範囲を描く画面と同じ) */
+.pxl > [data-file] img { image-rendering: pixelated; }
 .mainimg.zoomed { cursor: grab; }
 .mainimg.zoomed.panning { cursor: grabbing; }
 .mainimg .mz { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; background: rgba(0,0,0,.55); padding: 3px 6px; border-radius: 6px; z-index: 2; }
@@ -539,7 +542,7 @@ table.alerts-t td.act button { background: none; border-color: #5a6578; padding:
 .main-bar .bar-acts { display: flex; gap: 6px; }
 
 /* どこでも同じ写真の見方(アラート・記録の詳しい画面・見比べ) */
-.detail-img.pz > [data-file] { will-change: transform; }
+.detail-img.pz.panning > [data-file] { will-change: transform; }
 .detail-img.pz.zoomed { cursor: grab; }
 .detail-img.pz.zoomed.panning { cursor: grabbing; }
 .pzbar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: -2px 0 8px; }

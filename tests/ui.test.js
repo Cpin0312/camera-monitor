@@ -33,8 +33,18 @@ function makeDom(query, setup) {
       measureText(t) { return { width: String(t).length * 7 }; },
       beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() { if (this._fs === '#1d2433') cv._visitor = true; },
       fillText() {}, clearRect() {}, strokeRect() {}, setLineDash() {},
-      drawImage(bmp) { cv._drawn = bmp; },
+      drawImage(bmp, sx, sy, sw, sh) {
+        cv._drawn = bmp;
+        cv._clip = arguments.length >= 9 && bmp ? { cx: (sx + sw / 2) / (bmp.width || 640), cy: (sy + sh / 2) / (bmp.height || 480), sw, sh } : null;
+      },
       getImageData(x, y, W, H) {
+        // 元の写真から枠だけを切り出して測るとき: 点灯中のランプなら明るく、消灯なら暗く返す
+        if (cv._clip && cv._drawn && cv._drawn.leds) {
+          cv._measured = (cv._measured || 0) + 1;
+          w._clips = (w._clips || []).concat([{ sw: cv._clip.sw, sh: cv._clip.sh, cw: cv.width, ch: cv.height }]);
+          const hit = cv._drawn.leds.find((l) => cv._clip.cx >= l.x && cv._clip.cx <= l.x + l.w && cv._clip.cy >= l.y && cv._clip.cy <= l.y + l.h);
+          return { data: new Uint8ClampedArray(W * H * 4).fill(hit ? (hit.on ? 240 : 30) : 120) };
+        }
         // LEDの枠を測るとき(小さい範囲): 点灯中のランプなら明るく、消灯なら暗く返す
         if (W < cv.width / 2 && cv._drawn && cv._drawn.leds) {
           const cx = (x + W / 2) / cv.width, cy = (y + H / 2) / cv.height;
@@ -598,6 +608,16 @@ async function ledRun() {
       seen.push(Math.round(z().tx) + ',' + Math.round(z().ty));
     }
     check(new Set(seen).size === seen.length, '範囲ごとに違う場所へ行く: ' + seen.join(' / '));
+    check($(w, '.shoot .mainimg').classList.contains('pxl'), '大きく拡大したら、取得した写真の画素をぼかさずそのまま見せる');
+    await resetZ();
+    check(!$(w, '.shoot .mainimg').classList.contains('pxl'), '拡大していないときは普通に見せる');
+    {
+      const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'css', 'app.css'), 'utf8');
+      check(!/\.mainimg > \[data-file\] \{ will-change/.test(css) && !/\.detail-img\.pz > \[data-file\] \{ will-change/.test(css) && /\.panning > \[data-file\] \{ will-change/.test(css),
+        '拡大した写真を前の絵の引き伸ばしにしない(動かしている間だけ軽くする)');
+      const clips = w._clips || [];
+      check(clips.length > 0 && clips.every((c) => c.sw === c.cw && c.sh === c.ch), '監視範囲は取得した写真の画素をそのまま切り出して測る(縮めない): ' + clips.length + '回');
+    }
     // 写真の縦横比が箱と違う(左右に余白)ときも、その範囲へ行く
     const row0 = $(w, '#view .area-tbl tr[data-lid]');
     size.NW = 1000; size.NH = 1000;

@@ -260,6 +260,8 @@
           const again = () => keepAreaZoom(box);
           if (img.complete && img.naturalWidth) again(); else img.addEventListener('load', again, { once: true });
         }
+        // 写真の大きさが分かったら、画素のまま見せるかを決め直す
+        if (box.parentElement) { const hd = box.parentElement; if (img.complete && img.naturalWidth) pixUpdate(hd); else img.addEventListener('load', () => pixUpdate(hd), { once: true }); }
         if (box.parentElement && box.parentElement.classList.contains('detail-img')) makeViewer(box.parentElement);
       } else {
         box.innerHTML = GONE_HTML;
@@ -872,9 +874,28 @@
     m.inner.style.transform = zoomTransform(z, deg, m.box.clientWidth, m.box.clientHeight);
     m.box.classList.toggle('rotated', !!deg);
     m.box.classList.toggle('zoomed', z.s > 1);
+    setPixelated(m.box, z.s, deg);
     const v = document.querySelector('.shoot .mz-v');
     if (v) v.textContent = Math.round(z.s * 100) + '%';
   }
+  /* 写真の1画素が画面で2画素以上に広がるときは、ぼかさずに画素のまま見せる */
+  function setPixelated(box, s, deg) {
+    const img = box && box.querySelector(':scope > [data-file] img');
+    const nw = img && img.naturalWidth, nh = img && img.naturalHeight;
+    const w = box ? box.clientWidth : 0, h = box ? box.clientHeight : 0;
+    let on = false;
+    if (nw && nh && w && h) {
+      const k = (deg || 0) % 180 ? Math.min(w / h, h / w) : 1;
+      on = Math.min(w / nw, h / nh) * (s || 1) * k * (window.devicePixelRatio || 1) >= 2;
+    }
+    if (box) box.classList.toggle('pxl', on);
+  }
+  function pixUpdate(holder) {
+    if (!holder) return;
+    if (holder.classList.contains('mainimg')) setPixelated(holder, ui.zoom.s, ui.rot.deg);
+    else if (holder.classList.contains('detail-img')) { const z = pzState(holder); setPixelated(holder, z.s, z.deg); }
+  }
+  ui.pixUpdate = pixUpdate;
   function zoomTransform(z, deg, w, h) {
     let t = z.s === 1 ? '' : 'translate(' + z.tx + 'px,' + z.ty + 'px) scale(' + z.s + ')';
     if (deg) {
@@ -924,6 +945,7 @@
       inner.style.transform = zoomTransform(z, z.deg, w, h);
       b.classList.toggle('zoomed', z.s > 1);
       b.classList.toggle('rotated', !!z.deg);
+      setPixelated(b, z.s, z.deg);
       const bar = b.nextElementSibling;
       const v = bar && bar.classList.contains('pzbar') ? bar.querySelector('.mz-v') : null;
       if (v) v.textContent = Math.round(z.s * 100) + '%';

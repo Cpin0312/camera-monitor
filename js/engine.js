@@ -848,33 +848,34 @@
   CM.toGray = toGray;
 
   /* ---------- 監視範囲(LEDなど)の明るさ ----------
-   * 写真をそのままの大きさ(横は最大4096画素)で描き、枠の中の明るさ(0〜255)の平均を出す。
-   * LEDは写真の中で小さいので、比べるための小さな白黒画像は使わない。 */
-  const LED_MAX_W = 4096;
+   * 取得した写真をそのまま使い、枠の中の画素だけを元の大きさで切り出して明るさ(0〜255)の平均を出す。
+   * 写真を縮めたり描き直したりはしない(大きな写真でも同じ)。 */
   CM.measureLeds = async function (blob, leds) {
     if (!leds || !leds.length) return [];
     const bmp = await createImageBitmap(blob);
     const bw = bmp.width || 640, bh = bmp.height || 480;
-    const sc = Math.min(1, LED_MAX_W / bw);
-    const cw = Math.max(1, Math.round(bw * sc)), ch = Math.max(1, Math.round(bh * sc));
-    const canvas = Object.assign(document.createElement('canvas'), { width: cw, height: ch });
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(bmp, 0, 0, cw, ch);
-    if (bmp.close) bmp.close();
-    return leds.map((l) => {
-      const r = l.rect;
-      const x = Math.min(cw - 1, Math.max(0, Math.floor(r.x * cw)));
-      const y = Math.min(ch - 1, Math.max(0, Math.floor(r.y * ch)));
-      const w = Math.max(1, Math.min(cw - x, Math.round(r.w * cw)));
-      const h = Math.max(1, Math.min(ch - y, Math.round(r.h * ch)));
-      const d = ctx.getImageData(x, y, w, h).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
-      const raw = Math.round(sum / (w * h));
-      const ev = S.cleanEv(l.ev);
-      const v = S.applyEv(raw, ev); // 露出を掛けた明るさで、しきい値と比べる
-      return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, raw: raw, ev: ev, v: v, th: l.threshold, on: v > l.threshold };
-    });
+    try {
+      return leds.map((l) => {
+        const r = l.rect;
+        const x = Math.min(bw - 1, Math.max(0, Math.floor(r.x * bw)));
+        const y = Math.min(bh - 1, Math.max(0, Math.floor(r.y * bh)));
+        const w = Math.max(1, Math.min(bw - x, Math.round(r.w * bw)));
+        const h = Math.max(1, Math.min(bh - y, Math.round(r.h * bh)));
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(bmp, x, y, w, h, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+        const raw = Math.round(sum / (w * h));
+        const ev = S.cleanEv(l.ev);
+        const v = S.applyEv(raw, ev); // 露出を掛けた明るさで、しきい値と比べる
+        return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, raw: raw, ev: ev, v: v, th: l.threshold, on: v > l.threshold };
+      });
+    } finally {
+      if (bmp.close) bmp.close();
+    }
   };
 
   CM.ledStateName = (on) => (on ? '点灯' : '消灯');
