@@ -599,6 +599,12 @@
         '(古い順に記録しています。終わるまで、このページを開いたままにしてください。)</span>' +
         '<progress max="' + p.total + '" value="' + p.done + '" title="' + pct + '%"></progress></div>');
     }
+    for (const id of Object.keys(CM.reloading || {})) {
+      const p = CM.reloading[id];
+      out.push('<div class="banner notice" data-notice="reload-run"><span class="grow"><b>' + esc(p.name) + ': フォルダの写真を全部取得し直しています ' + p.done + '/' + p.total + '</b>' +
+        '(終わったら、続けて全部の記録を検査し直します。このページを開いたままにしてください。)</span>' +
+        '<progress max="' + p.total + '" value="' + p.done + '"></progress></div>');
+    }
     for (const id of Object.keys(CM.rechecking || {})) {
       const p = CM.rechecking[id];
       out.push('<div class="banner notice" data-notice="recheck-run"><span class="grow"><b>' + esc(p.name) + ': 今の監視範囲で記録を検査し直しています ' + p.done + '/' + p.total + '</b>' +
@@ -607,7 +613,12 @@
     }
     for (const nt of CM.notices || []) {
       if (nt.kind === 'recheck') {
-        out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'の記録 ' + nt.count + ' 件を' +
+        const rl = nt.reload;
+        out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' +
+          (rl ? esc(nt.name) + 'のフォルダの写真 ' + rl.photos + ' 枚を取得し直しました。記録のなかった写真 ' + rl.added + ' 枚を足しました。' +
+            (rl.merged ? '同じ写真の記録が重なっていた ' + rl.merged + ' 件を1件にまとめました。' : '同じ写真の記録の重なりはありませんでした。') +
+            (rl.fixed ? '更新日時が変わっていた写真 ' + rl.fixed + ' 枚の記録を直しました。' : '') : '') +
+          esc(nt.name) + 'の記録 ' + nt.count + ' 件を' +
           (nt.leds ? '、今の監視範囲で検査し直しました。点灯・消灯が変わった記録は ' + nt.changed + ' 件です。' : '検査し直しました。監視範囲がないので、点灯・消灯の結果を外しました。') +
           (nt.missing ? '写真が元のフォルダにない記録 ' + nt.missing + ' 件は飛ばしました。' : '') +
           (nt.made ? '点灯・消灯が変わった記録のうち、アラートがまだなかった ' + nt.made + ' 件をアラートタブに入れました(通知は出していません)。' : '') +
@@ -1889,6 +1900,23 @@
     render();
   }
 
+  /* 写真を全部取得し直して、検査し直す(カメラの右クリック)。始める前に確かめる */
+  async function offerReload(camId) {
+    const cam = CM.camera(camId);
+    if (!cam) return;
+    if (!CM.camReady(cam)) { tell('「' + cam.name + '」の写真のフォルダを、このPCでまだ開けません。先にフォルダを選んでください。'); return; }
+    if (CM.reloading[camId] || CM.rechecking[camId]) { tell('「' + cam.name + '」はいま取得し直し・検査し直しの途中です。終わるまでお待ちください。'); return; }
+    if (!(await ask('「' + cam.name + '」のフォルダの写真を全部読み直し、記録を作り直してから、今の監視範囲で全部検査し直しますか？' +
+      '同じ写真の記録は1件だけにします(2件以上あれば1件にまとめます)。記録のない写真だけ足します。写真のフォルダは読むだけで、何も書かず消しません。' +
+      'アラートの一覧と対応の記録は消さず、新しいアラートはアラートタブに入れます(通知は出しません)。', '取得し直す'))) return;
+    CM.reloadAll(camId).then((res) => {
+      if (res && res.error === 'folder') toast('写真のフォルダを開けませんでした。', 'fail', { seconds: 6 });
+      else if (!res) tell('「' + cam.name + '」はいま確認の途中です。少し待ってから、もう一度押してください。');
+      render();
+    }).catch((e) => { console.error(e); toast('取得し直せませんでした: ' + e.message, 'fail', { seconds: 6 }); });
+    render();
+  }
+
   /* 定期撮影でいま表示中の、このカメラの記録(写真があるもの) */
   function shownRecord(camId) {
     if (ui.camId !== camId) return null;
@@ -2677,7 +2705,7 @@
       menu.className = 'ctx';
       menu.style.left = e.clientX + 'px';
       menu.style.top = e.clientY + 'px';
-      menu.innerHTML = '<div data-c="edit">編集</div><div data-c="now">今すぐ取得</div><div data-c="pause">' + (cam.enabled ? '一時停止' : '再開') + '</div><div data-c="del" style="color:#ffb3b5">削除</div>';
+      menu.innerHTML = '<div data-c="edit">編集</div><div data-c="now">今すぐ取得</div><div data-c="pause">' + (cam.enabled ? '一時停止' : '再開') + '</div><div data-c="reload">写真を全部取得し直して検査し直す</div><div data-c="del" style="color:#ffb3b5">削除</div>';
       $('#ctxRoot').innerHTML = '';
       $('#ctxRoot').appendChild(menu);
       menu.addEventListener('click', async (ev) => {
@@ -2687,6 +2715,7 @@
         if (c === 'edit') cameraModal(cam.id);
         if (c === 'now') captureNow(cam.id);
         if (c === 'pause') togglePause(cam.id);
+        if (c === 'reload') offerReload(cam.id);
         if (c === 'del' && (await ask(DEL_MSG(cam.name), '削除する', { danger: true }))) deleteCamera(cam.id);
       });
     });

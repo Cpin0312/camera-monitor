@@ -1311,6 +1311,40 @@ async function firstRun() {
     click(w, $(w, '#cRecheck'), '記録を検査し直す'); await sleep(500);
     check(/検査し直しますか/.test(text(w, '#dialogRoot')), 'ボタンからも検査し直せる');
     click(w, $(w, '#dialogRoot [data-r="0"]'), 'やめる'); await sleep(200);
+    {
+      // 右クリックで写真を全部取得し直して検査し直す。同じ写真の記録は1件だけにする
+      const dupOf = sorted[2], gone = sorted[3];
+      const dDay = w.CMUtil.ymd(new Date(dupOf.taken)), gDay = w.CMUtil.ymd(new Date(gone.taken));
+      w.CM.days.get(dDay).push(Object.assign(JSON.parse(JSON.stringify(dupOf)), { id: 'rec_dup1' }));
+      w.CM.days.get(dDay).push(Object.assign(JSON.parse(JSON.stringify(dupOf)), { id: 'rec_dup2' }));
+      const ga = w.CM.days.get(gDay); ga.splice(ga.indexOf(gone), 1);
+      const alertsB = w.CM.alerts.length;
+      const roB = w.__roLog.length;
+      const photosInFolder = rs.length - 1; // old/late.jpg は写真がもうない
+      check(all().filter((x) => x.file === dupOf.file).length === 3 && !all().some((x) => x.file === gone.file), '(準備)同じ写真の記録が3件、記録のない写真が1枚');
+      rightClick(w, $(w, '.cam-item[data-cam="' + cam.id + '"]'), 'カメラを右クリック'); await sleep(100);
+      const it = $(w, '#ctxRoot [data-c="reload"]');
+      check(!!it && /写真を全部取得し直して検査し直す/.test(it.textContent), 'カメラの右クリックに「写真を全部取得し直して検査し直す」がある');
+      click(w, it, '取得し直す'); await sleep(300);
+      check(/フォルダの写真を全部読み直し/.test(text(w, '#dialogRoot')) && /同じ写真の記録は1件だけ/.test(text(w, '#dialogRoot')) && /何も書かず消しません/.test(text(w, '#dialogRoot')), '始める前に何をするか確かめる');
+      click(w, $(w, '#dialogRoot [data-r="1"]'), '取得し直す');
+      for (let i = 0; i < 60 && (w.CM.reloading[cam.id] || w.CM.rechecking[cam.id] || !/取得し直しました/.test(text(w, '#banners'))); i++) await sleep(200);
+      const after = all();
+      const names = after.map((x) => x.file);
+      check(names.length === new Set(names).size, '取得し直したあと、同じ写真の記録は1件だけ: ' + names.length + '件/' + new Set(names).size + '枚');
+      check(after.filter((x) => x.file !== 'old/late.jpg').length === photosInFolder && after.some((x) => x.file === gone.file), '記録のなかった写真を足し、フォルダの写真の数と記録の数がそろう: ' + after.length);
+      check(after.filter((x) => x.file === 'old/late.jpg').length === 1, '写真がもうない記録は消さない');
+      check(after.filter((x) => x.file !== 'old/late.jpg').every((x) => x.leds && x.leds.length === 2 && x.rechecked), '取得し直したあと、全部の記録を検査し直す');
+      check(w.CM.alerts.length >= alertsB && w.CM.alerts.every((a) => a.cameraId !== cam.id || !/^rec_dup/.test(a.recordId)), 'アラートは消さず、まとめた記録のアラートは残す記録へ付け替える');
+      check(w.__roLog.length === roB, '取得し直しても、写真のフォルダには何も書かない: ' + w.__roLog.slice(roB).join(','));
+      check(/写真 \d+ 枚を取得し直しました/.test(text(w, '#banners')) && /記録のなかった写真 1 枚を足しました/.test(text(w, '#banners')) && /重なっていた 2 件を1件にまとめました/.test(text(w, '#banners')), '終わったら取得し直した結果を知らせる: ' + text(w, '#banners').slice(0, 160));
+      check(!w.CM.reloading[cam.id] && !w.CM.runtime(cam.id).catching, '終わると、ふだんの見回りに戻る(取得し直し)');
+      const n2 = after.length;
+      await w.CM.reloadAll(cam.id);
+      check(all().length === n2, 'もう一度取得し直しても、記録は増えない');
+      const saved2 = JSON.parse(await w.CMStorage.browserBackend().readText('records/' + dDay + '.json'));
+      check(saved2.filter((x) => x.cameraId === cam.id && x.file === dupOf.file).length === 1, 'まとめた結果は記録のファイルにも保存される');
+    }
     const back = JSON.parse(JSON.stringify(w.CM.settings));
     back.cameras[0].leds = [];
     await w.CM.applySettings(back);

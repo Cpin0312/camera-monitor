@@ -1449,6 +1449,129 @@
     return rec;
   };
 
+  /* ---------- 写真を全部取得し直して、検査し直す(カメラの右クリック) ----------
+   * 1. フォルダの写真を全部読み直す(更新日時も読み直す)。写真は読むだけ。
+   * 2. 同じ写真(フォルダの中の名前が同じ)の記録が2件以上あれば1件にまとめる。アラートが付いた記録を残し、
+   *    消す記録に付いたアラートは残す記録へ付け替える(アラートと対応の記録は消さない)。
+   * 3. 記録のある写真は、その記録を直す(更新日時が変わっていれば時刻も直す)。記録のない写真だけ1件ずつ足す。
+   * 4. そのあと、全部の記録を古い順に検査し直す(CM.recheck)。アラートはアラートタブに入れ、通知は出さない。 */
+  CM.reloading = {};
+  CM.reloadAll = async function (camId) {
+    const cam = CM.camera(camId);
+    if (!cam || !CM.backend) return null;
+    const r = CM.runtime(cam.id);
+    if (r.busy || r.catching || r.checking || CM.rechecking[cam.id] || CM.reloading[cam.id]) return null;
+    let metas;
+    try { metas = await listFolder(cam); } catch (e) { return { error: 'folder' }; }
+    r.catching = true;
+    const prog = { cameraId: cam.id, name: cam.name, done: 0, total: metas.length };
+    CM.reloading[cam.id] = prog;
+    CM.emit('change');
+    const dirty = new Set();
+    const months = new Set();
+    const batch = { months: new Set(), lastAt: {}, made: 0 };
+    let merged = 0, fixed = 0, added = 0;
+    try {
+      let days = [];
+      try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')).sort(); } catch (e) { days = []; }
+      const byFile = new Map(); // 写真の名前 → [{ rec, day }]
+      for (const d of days) {
+        for (const x of await CM.loadDay(d)) {
+          if (x.cameraId !== cam.id || !x.file) continue;
+          if (!byFile.has(x.file)) byFile.set(x.file, []);
+          byFile.get(x.file).push({ rec: x, day: d });
+        }
+      }
+      // 同じ写真の記録を1件にまとめる
+      const alertOf = (rec) => CM.alerts.filter((a) => a.recordId === rec.id);
+      for (const [name, list] of byFile) {
+        if (list.length < 2) continue;
+        list.sort((a, b) => (alertOf(b.rec).length - alertOf(a.rec).length) || (a.rec.taken - b.rec.taken));
+        const keep = list[0];
+        for (const dup of list.slice(1)) {
+          for (const al of alertOf(dup.rec)) {
+            if (CM.alerts.some((x) => x !== al && x.recordId === keep.rec.id && x.type === al.type)) continue; // 同じ種類のアラートがもうあれば、そのまま残す
+            al.recordId = keep.rec.id; al.recordDay = keep.day;
+            months.add(U.ym(new Date(al.at)));
+          }
+          const arr = CM.days.get(dup.day) || [];
+          const i = arr.indexOf(dup.rec);
+          if (i >= 0) arr.splice(i, 1);
+          dirty.add(dup.day); markDirty(cam.id, dup.day);
+          merged++;
+        }
+        byFile.set(name, [keep]);
+      }
+      // 記録のある写真は直し、ない写真だけ足す(古い順)
+      for (let i = 0; i < metas.length; i++) {
+        if (!CM.camera(cam.id)) break;
+        const m = metas[i];
+        const hit = byFile.get(m.name);
+        if (hit && hit.length) {
+          const { rec, day } = hit[0];
+          if (rec.lastModified !== m.lastModified) {
+            rec.lastModified = m.lastModified;
+            const t = photoTime(cam, m);
+            const nd = U.ymd(new Date(t));
+            rec.taken = t;
+            if (nd !== day) { // 日が変わったら、その日の記録へ移す
+              const arr = CM.days.get(day) || [];
+              const k = arr.indexOf(rec);
+              if (k >= 0) arr.splice(k, 1);
+              (await CM.loadDay(nd)).push(rec);
+              dirty.add(nd); markDirty(cam.id, nd);
+              CM.alerts.filter((a) => a.recordId === rec.id).forEach((a) => { a.recordDay = nd; months.add(U.ym(new Date(a.at))); });
+            }
+            dirty.add(day); markDirty(cam.id, day);
+            fixed++;
+          }
+        } else {
+          // 記録のない写真。今の見回りの続きは変えず、時刻がその前の写真と比べる(点灯・消灯は 4. で測り直す)
+          const one = await CM.capture(cam, m.key, { file: m, at: m.key, late: true, base: null, imported: true, dirty: dirty, batch: batch });
+          if (one) { added++; byFile.set(m.name, [{ rec: one, day: U.ymd(new Date(one.taken)) }]); }
+        }
+        prog.done = i + 1;
+        if (prog.done % IMPORT_STEP === 0 || prog.done === metas.length) {
+          for (const d of dirty) await saveDay(d);
+          dirty.clear();
+          CM.emit('change');
+          await new Promise((res) => setTimeout(res, 0));
+        }
+      }
+    } finally {
+      for (const d of dirty) await saveDay(d);
+      for (const m of months) await saveMonth(m);
+      for (const m of batch.months) await saveMonth(m);
+      delete CM.reloading[cam.id];
+      r.catching = false;
+    }
+    // 記録した写真の一覧を作り直し、見回りはフォルダのいちばん新しい写真から続ける
+    delete CM.seen[cam.id];
+    try { await seenIndex(cam); } catch (e) { /* 次の確認で作る */ }
+    if (metas.length) {
+      const newest = metas[metas.length - 1];
+      r.lastFile = { name: newest.name, lastModified: newest.lastModified };
+      r.prevLeds = null; r.prevGray = null;
+      const lastRec = await lastRecordOf(cam);
+      if (lastRec) r.last = lastRec;
+    }
+    const res = await CM.recheck(cam.id);
+    const out = { cameraId: cam.id, name: cam.name, photos: metas.length, added: added, merged: merged, fixed: fixed, recheck: res };
+    if (res) Object.assign(res, { reload: { photos: metas.length, added: added, merged: merged, fixed: fixed } });
+    CM.emit('change');
+    return out;
+  };
+  async function lastRecordOf(cam) {
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')).sort().reverse(); } catch (e) { days = []; }
+    for (const d of days.slice(0, 60)) {
+      await CM.loadDay(d);
+      const hit = CM.recordsFor(cam.id, d).filter((x) => x.file).sort((a, b) => b.taken - a.taken)[0];
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   /* ---------- 検査し直す(監視範囲を変えたあと) ----------
    * このカメラの写真がある記録を古い順に全部、今の監視範囲で測り直す。
    * 写真は読むだけ。記録の点灯・消灯と変化(時刻がひとつ前の記録と比べる)を書き直す。
