@@ -191,19 +191,13 @@ async function demoRun() {
     click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
   }
   {
-    // 新しい写真がないときは、決めた回数(初期値3回)続いたら知らせる
+    // 写真が取れないこと(新しい写真がない・フォルダが開けない)は記録もアラートもしない
     const all4 = [];
     for (let d = 0; d < 3; d++) all4.push(...w.CM.recordsFor('demo_cam4', w.CMUtil.ymd(new Date(Date.now() - d * 86400000))));
-    const misses = all4.filter((r) => r.result === 'fail' && r.missCount);
-    check(misses.length > 0 && misses.some((r) => r.missCount < 3), '新しい写真がない失敗も毎回記録する: ' + misses.length + '件');
-    check(misses.every((r) => (r.missCount >= 3) === (r.alertTypes || []).includes('fail')), '3回続いたときだけアラートの対象になる');
-    const failAlerts = w.CM.alerts.filter((a) => a.type === 'fail');
-    check((failAlerts.length > 0 || !misses.some((r) => r.missCount >= 3)) && failAlerts.every((a) => /新しい写真がない\((\d+)回続けて\)/.test(a.reason) && +RegExp.$1 >= 3), '知らせには何回続いたかが入る: ' + (failAlerts[0] && failAlerts[0].reason));
-    check(w.CM.settings.numbers.nonewCount === 3 && w.CMSettings.nonewLimit(w.CM.camera('demo_cam4'), w.CM.settings.numbers) === 3, '回数の初期値は3回');
-    const c4 = w.CM.camera('demo_cam4');
-    c4.alerts.fail.count = 5;
-    check(w.CMSettings.nonewLimit(c4, w.CM.settings.numbers) === 5, 'カメラごとの回数が一括の設定より優先');
-    c4.alerts.fail.count = null;
+    check(all4.length > 0 && all4.every((r) => r.result !== 'fail' && r.file), '止まることがあるカメラ4にも「取得失敗」の記録はない: ' + all4.length + '件');
+    check(!w.CM.alerts.some((a) => a.type === 'fail'), '「取得失敗」のアラートは作らない');
+    check(!w.CMSettings.ALERT_TYPES.some((t) => t.id === 'fail') && !('fail' in w.CM.camera('demo_cam4').alerts) && !('nonewCount' in w.CM.settings.numbers), '取得失敗の種類と回数の設定はない');
+    check(w.CM.typeName('fail') === '取得失敗', '前の版の「取得失敗」のアラートは名前だけ読める');
   }
   check(/デモ/.test(text(w, '#banners')), 'デモの帯が出る');
   const badge = text(w, '#alertBadge');
@@ -262,16 +256,17 @@ async function demoRun() {
   check($(w, '.tl-seg.cur'), 'タイムラインで時刻へ飛べる');
   change(w, $(w, '#thumbInterval'), '30', '表示間隔'); await sleep(300);
   click(w, $(w, '#captureNow'), '今すぐ取得'); await sleep(800);
-  check(/取得しました|撮影失敗/.test(text(w, '#toasts')), '今すぐ取得の知らせ: ' + text(w, '#toasts').slice(0, 60));
+  check(/取得しました|記録しました|新しい写真はありません/.test(text(w, '#toasts')) && !/撮影失敗/.test(text(w, '#toasts')), '今すぐ取得の知らせ: ' + text(w, '#toasts').slice(0, 60));
   click(w, $(w, '[data-day="-1"]'), '前の日'); await sleep(300);
   check(/この日の記録はありません/.test(text(w, '.mainimg')), '前の日は記録なしと出る');
   click(w, $(w, '[data-day="today"]'), '今日'); await sleep(300);
-  // カメラ4(取得失敗がある)
+  // カメラ4(写真が時々止まる)
   click(w, $(w, '.cam-item[data-cam="demo_cam4"]'), 'カメラ4'); await sleep(400);
   log('  カメラ4の状態:', text(w, '.band .chip'), '/', text(w, '.kv').replace(/\s+/g, ' ').slice(0, 160));
-  check(w.CM.recordsFor('demo_cam4', w.CMUtil.ymd(new Date())).some((r) => r.result === 'fail'), 'カメラ4には取得失敗の記録がある');
-  check($$(w, '.thumb.failbox').length === 0 && $$(w, '.thumb:not(.blank)').length > 0, '取得失敗は時系列に枠を足さない: 枠 ' + $$(w, '.thumb:not(.blank)').length);
-  check($$(w, '.tl-seg.fail').length > 0, '取得失敗はタイムラインの目盛りには残る');
+  check(!w.CM.recordsFor('demo_cam4', w.CMUtil.ymd(new Date())).some((r) => r.result === 'fail'), '写真が止まっても取得失敗の記録はない');
+  check($$(w, '.thumb.failbox').length === 0 && $$(w, '.thumb:not(.blank)').length > 0 && $$(w, '.mainimg img').length === 1, '最後に取れた写真がそのまま出る');
+  check($$(w, '.tl-seg.fail').length === 0 && !/撮影失敗/.test(text(w, '#view')), '赤い目盛りも「撮影失敗」の文字も出ない');
+  check(!/撮影失敗/.test(text(w, '.legend')), '撮影状況の凡例に撮影失敗はない');
   // ライブ
   click(w, $(w, '.tab[data-tab="live"]'), 'tab live'); await sleep(600);
   check($$(w, '.live-cell').length === 4, 'ライブに4台');
@@ -367,7 +362,8 @@ async function demoRun() {
   check(w.CM.pc === '検証PC-1' && $(w, '#stageUser').value === '田中', '2回目からはPC名を聞かず、前回の名前が入っている');
   change(w, $(w, '[data-af="stage"]'), '', '状態すべて'); await sleep(300);
   const allRows = $$(w, '[data-alertrow]').length;
-  change(w, $(w, '[data-af="type"]'), 'fail', '種類 取得失敗'); await sleep(300);
+  check(!$(w, '[data-af="type"] option[value="fail"]'), '種類の選択肢に取得失敗はない');
+  change(w, $(w, '[data-af="type"]'), 'led', '種類 点灯・消灯'); await sleep(300);
   check($$(w, '[data-alertrow]').length <= allRows, '種類で絞り込める: ' + $$(w, '[data-alertrow]').length + '/' + allRows);
   change(w, $(w, '[data-af="type"]'), '', '種類すべて'); await sleep(300);
   if ($(w, '[data-apick]')) {
@@ -382,8 +378,7 @@ async function demoRun() {
   change(w, $(w, '[data-hf="result"]'), 'alert', '結果 アラート'); await sleep(500);
   const ac = $$(w, '.hcard').length;
   check(ac > 0 && $$(w, '.hcard .dot.alert').length === ac, 'アラートだけに絞れる: ' + ac);
-  change(w, $(w, '[data-hf="result"]'), 'fail', '結果 失敗'); await sleep(500);
-  check($$(w, '.hcard .dot.fail').length === $$(w, '.hcard').length, '失敗だけに絞れる: ' + $$(w, '.hcard').length);
+  check(!$(w, '[data-hf="result"] option[value="fail"]') && $$(w, '.hcard .dot.fail').length === 0, '履歴に失敗の選択肢も失敗の記録もない');
   change(w, $(w, '[data-hf="result"]'), '', '結果 すべて'); await sleep(500);
   const picks = $$(w, '[data-pick]:not([disabled])');
   change(w, picks[0], true, 'pick1'); await sleep(200);
@@ -528,7 +523,7 @@ async function demoRun() {
   // 定期的な取得が動く(1分ごとのカメラ)
   w.CM.rt.demo_cam1.nextDue = Date.now() - 1;
   await w.CM.tick(); await sleep(800);
-  check(w.CM.runtime('demo_cam1').last && Date.now() - w.CM.runtime('demo_cam1').last.taken < 5000, '予定の時刻に自動で取得する');
+  check(w.CM.runtime('demo_cam1').last && w.CM.runtime('demo_cam1').last.file && Date.now() - w.CM.runtime('demo_cam1').last.taken < 70000 && w.CM.runtime('demo_cam1').last.result !== 'fail', '予定の時刻に自動で見に行き、最新の写真が記録されている(増えていなければ何も足さない)');
   return w;
 }
 
@@ -902,7 +897,7 @@ async function ledRun() {
   click(w, $(w, '#editCam'), '編集を開き直す'); await sleep(800);
   check(/定期撮影で表示中の写真/.test(text(w, '#cPhotoInfo')) && $$(w, '#ledPrev .led-box').length === 3, '開き直すと表示中の写真と監視範囲が自動で出る');
   check(!/写真を出すと出ます/.test(text(w, '#ledTable')), '2回目も明るさが自動で出る');
-  check($(w, '#cFailCount') && $(w, '#cFailCount').placeholder === '3' && $(w, '#cFailCount').value === '', 'カメラごとに「何回続いたら知らせるか」を入れる欄(空欄は一括の3回)');
+  check(!$(w, '#cFailCount') && !$(w, '[data-al="fail"]') && !/取得失敗/.test(text(w, '#dialogRoot')), 'カメラの編集に「取得失敗」と回数の欄はない');
   // 消したり足したりのテストを続けるため、もう一度描いておく
   click(w, $(w, '#cLedEdit'), '開く'); await sleep(500);
   {
@@ -1375,8 +1370,20 @@ async function batchRun() {
   check(uniq.every((x) => x.taken === x.lastModified && x.taken > lastKey && !x.catchup), 'どの記録も写真の時刻で付き、さかのぼり扱いではない');
   check(new Set(uniq.map((x) => x.file)).size === uniq.length, '同じ写真を二重に記録しない');
   const n2 = r.lastBatch;
+  const cnt = w.CM.recordsFor(cam.id, ymd(w.CMDemo.clock.offset)).length;
+  const lastRec = r.last;
   const rec = await w.CM.check(cam, Date.now());
-  check(rec && rec.result === 'fail' && /新しい写真/.test(rec.reason || ''), 'もう増えていなければ「新しい写真がない」を1件記録する: ' + (rec && rec.reason));
+  check(rec === null && w.CM.recordsFor(cam.id, ymd(w.CMDemo.clock.offset)).length === cnt && r.last === lastRec && w.CM.cameraState(cam) !== 'fail',
+    'もう増えていなければ何も記録せず、最後の写真のまま(取得失敗にしない)');
+  // フォルダが一時的に開けないときも、記録・アラート・失敗の状態にしない
+  const alertsBefore = w.CM.alerts.length;
+  const origDir = w.CM.camDirs[cam.id];
+  w.CM.camDirs[cam.id] = { kind: 'directory', name: 'x', async *entries() { throw new Error('開けない'); }, async getFileHandle() { throw new Error('開けない'); }, async getDirectoryHandle() { throw new Error('開けない'); } };
+  w.CMDemo.clock.offset += 60000;
+  const rec2 = await w.CM.check(cam, Date.now());
+  if (origDir) w.CM.camDirs[cam.id] = origDir; else delete w.CM.camDirs[cam.id];
+  check(rec2 === null && w.CM.alerts.length === alertsBefore && r.last === lastRec && w.CM.cameraState(cam) !== 'fail',
+    'フォルダが開けないときも、記録・アラートなしで最後の写真のまま');
   w.CMDemo.clock.offset = null;
 }
 

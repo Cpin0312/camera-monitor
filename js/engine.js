@@ -40,7 +40,7 @@
   CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
   CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: S.OLD_ALERT_NAMES[id] || id }).name;
   CM.runtime = function (id) {
-    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, busy: false, last: null };
+    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, lastNotified: {}, busy: false, last: null };
     return CM.rt[id];
   };
   CM.setUser = function (name) {
@@ -541,7 +541,7 @@
       const recs = CM.recordsFor(cam.id, U.ymd(today)).concat(CM.recordsFor(cam.id, U.ymd(yesterday)));
       const lastOk = recs.filter((x) => x.file).sort((a, b) => b.taken - a.taken)[0];
       if (lastOk) r.lastFile = { name: lastOk.file, lastModified: lastOk.lastModified };
-      if (!r.last) r.last = recs.sort((a, b) => (b.checked || b.taken) - (a.checked || a.taken))[0] || null;
+      if (!r.last) r.last = lastOk || null; // 写真のない古い記録(前の版の「取得失敗」)は最新にしない
     }
   };
 
@@ -932,35 +932,16 @@
     const raised = [];
     try {
       let picked = null;
-      if (given) {
-        try { picked = await fileOf(given.file); } catch (e) { rec.result = 'fail'; rec.reason = S.FAIL_REASONS.folder; }
-      } else try {
-        picked = await pickFromFolder(cam);
-      } catch (e) {
-        rec.result = 'fail';
-        rec.reason = S.FAIL_REASONS.folder;
-      }
-      if (rec.result !== 'fail') {
-        if (!picked || (!late && r.lastFile && r.lastFile.name === picked.name && r.lastFile.lastModified === picked.lastModified)) {
-          rec.result = 'fail';
-          rec.reason = S.FAIL_REASONS.nonew;
-        }
+      // 写真が取れない(新しい写真がない・フォルダが開けない)ときは、何も記録しない・知らせない。
+      // 画面はそのまま、最後に取れた写真を出し続ける
+      try { picked = given ? await fileOf(given.file) : await pickFromFolder(cam); } catch (e) { picked = null; }
+      if (!picked || (!late && r.lastFile && r.lastFile.name === picked.name && r.lastFile.lastModified === picked.lastModified)) {
+        r.lastTry = now;
+        return null;
       }
       const a = cam.alerts;
       const n = CM.settings.numbers;
-      if (rec.result === 'fail') {
-        if (rec.reason === S.FAIL_REASONS.nonew) {
-          // 新しい写真がないときは、決めた回数続いたら知らせる。毎回の失敗は記録には残す
-          r.nonewStreak++;
-          rec.missCount = r.nonewStreak;
-          rec.missLimit = S.nonewLimit(cam, n);
-          if (a.fail.on && r.nonewStreak >= rec.missLimit) rec.alertTypes.push('fail');
-        } else if (a.fail.on) {
-          rec.alertTypes.push('fail'); // フォルダが開けないときはすぐ知らせる
-        }
-      } else {
-        r.nonewStreak = 0; // 新しい写真が来たら数え直す
-        delete r.lastNotified.fail; // 次に止まったときは、また回数がそろった時点で知らせる
+      {
         rec.file = picked.name;
         rec.lastModified = picked.lastModified;
         rec.taken = photoTime(cam, picked); // 記録は写真の時刻で付ける(昨日の写真なら昨日の記録)
@@ -1357,8 +1338,8 @@
   };
 
   /* ふだんの見回り。前に記録した写真より後に増えた写真を、古い順に1枚ずつ記録する
-     (15秒後に3枚増えていたら3件。どれも写真の時刻で記録する)。増えていなければ「新しい写真なし」を記録 */
-  /* opts.onlyNew: 画面の読み直し(数秒ごと)。増えた写真があるときだけ記録し、「新しい写真なし」や取得失敗は記録しない */
+     (15秒後に3枚増えていたら3件。どれも写真の時刻で記録する)。増えていなければ何も記録しない */
+  /* opts.onlyNew: 画面の読み直し(数秒ごと)。増えた写真があるときだけ記録する */
   CM.check = async function (cam, planned, opts) {
     const r = CM.runtime(cam.id);
     // 同じカメラの確認が重ならないようにする(数秒ごとの読み直しと、カメラを足した直後の取り込みなど)
@@ -1388,9 +1369,10 @@
       // ふだんは前に読んだ写真を読み直さない。「今すぐ取得」(opts.full)は全部の写真の更新日時を読み直す
       list = await unseenFiles(cam, await listFolder(cam, { fast: !(opts && opts.full) }));
     } catch (e) { list = null; }
-    // 増えていない・フォルダが開けないときは、これまでどおり最新の1枚で調べる(新しい写真なし・取得失敗の記録)
+    // 増えていない・フォルダが開けないときは何も記録しない(最後に取れた写真のまま)。
+    // 一覧が読めなかったときだけ、最新の1枚を直接見てみる(増えていれば記録する)
     if (!list || !list.length) {
-      if (onlyNew) return null;
+      if (onlyNew || list) return null;
       r.lastBatch = 1; return CM.capture(cam, planned);
     }
     const max = Math.max(1, Math.floor(Number(CM.settings.numbers.catchupMax) || 300));
@@ -1588,7 +1570,7 @@
     CM.emit('change');
   };
 
-  /* 失敗の理由の文。新しい写真がないときは、何回続いたかを添える */
+  /* 失敗の理由の文(前の版で残った「取得失敗」の記録・アラートを見せるときだけ使う) */
   CM.failText = function (rec) {
     if (!rec || !rec.reason) return '';
     return rec.missCount ? rec.reason + '(' + rec.missCount + '回続けて)' : rec.reason;
@@ -1676,7 +1658,7 @@
       for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
       CM.days = new Map();
       CM.alerts = [];
-      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, last: null }); });
+      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, lastNotified: {}, last: null }); });
     }
     await CM.clearCache(); // 初期化では、このPCのキャッシュも消す
     if (what.settings) {
@@ -1745,12 +1727,12 @@
     return r.nextDue || U.nextSlot(Date.now(), cam.interval);
   };
 
-  /* カメラの状態: ok / alert / fail / paused / none */
+  /* カメラの状態: ok / alert / paused / none(写真が取れないことは状態にしない) */
   CM.cameraState = function (cam) {
     if (!cam.enabled) return 'paused';
     const last = CM.runtime(cam.id).last;
     if (!last) return 'none';
-    return last.result;
+    return last.result === 'fail' ? (last.file ? 'ok' : 'none') : last.result;
   };
 
   /* ---------- 知らせ方 ---------- */

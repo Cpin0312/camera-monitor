@@ -38,7 +38,7 @@
 
   function slotOf(t) { return Math.floor(t / STEP) * STEP; }
 
-  /* その時刻に写真が書かれているか。camera04 は時々止まる(取得失敗を見せるため) */
+  /* その時刻に写真が書かれているか。camera04 は時々止まる(止まっている間も最後の写真のまま出ることを見せるため) */
   function exists(ci, t) {
     if (ci !== 3) return true;
     const block = Math.floor(t / (25 * 60000));

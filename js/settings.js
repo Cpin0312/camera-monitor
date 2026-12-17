@@ -3,13 +3,12 @@
   'use strict';
 
   const ALERT_TYPES = [
-    { id: 'fail', name: '取得失敗' },
     { id: 'change', name: '前回からの大きな変化' },
     { id: 'led', name: '監視範囲の点灯・消灯' },
   ];
 
   // 前の版にあったアラートの種類。古い記録を表示するときだけ使う
-  const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化' };
+  const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化', fail: '取得失敗' };
 
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
   const LED_EV_MIN = -3, LED_EV_MAX = 3; // 監視範囲ごとの露出(段)。明るさを 2の露出乗 倍して測る
@@ -18,16 +17,10 @@
   function applyEv(raw, ev) { if (raw == null) return null; return Math.min(255, Math.max(0, Math.round(raw * Math.pow(2, cleanEv(ev))))); }
   function evText(ev) { const e = cleanEv(ev); return (e > 0 ? '+' : e < 0 ? '−' : '±') + Math.abs(e).toFixed(1); }
 
-  const FAIL_REASONS = {
-    folder: 'フォルダが開けない',
-    nonew: '新しい写真がない',
-  };
-
   function defaultNumbers() {
     return {
       defaultInterval: 15,   // 写真を取得する間隔の初期値(分)
       liveReload: 5,         // 画面の読み直し間隔(秒)。ライブの写真と、定期撮影の増えた写真をこの間隔で見る
-      nonewCount: 3,         // 新しい写真がないとき、何回続いたら知らせるか(フォルダが開けないときはすぐ知らせる)
       defaultSens: 10,       // アラートの感度の初期値(差の割合 %)
       pixelThreshold: 25,    // 1画素を「違う」とみなす明るさの差(0〜255)
       compareMinPct: 0.05,   // 見比べで赤い枠を付ける違いの最小の大きさ(写真の面積に対する %)
@@ -50,7 +43,6 @@
 
   function defaultCameraAlerts(sens) {
     return {
-      fail: { on: true, count: null }, // count: 新しい写真がないとき何回続いたら知らせるか。null は一括の設定に従う
       change: { on: false, sens: sens },
       led: { on: true },
     };
@@ -155,6 +147,7 @@
     const out = Object.assign({}, d, s || {});
     delete out.format; // 設定ファイルの形の目印(設定そのものではない)
     out.numbers = Object.assign({}, d.numbers, (s && s.numbers) || {});
+    delete out.numbers.nonewCount; // 前の版の「新しい写真がないとき何回で知らせるか」(取得失敗はもう知らせない)
     delete out.numbers.recordDays; delete out.numbers.alertDays; // 前の版の保存期間(記録は自動で消さなくなった)
     out.notify = Object.assign({}, d.notify, (s && s.notify) || {});
     for (const k of Object.keys(d.notify)) out.notify[k] = Object.assign({}, d.notify[k], out.notify[k] || {});
@@ -175,8 +168,6 @@
       if (typeof cam.folder === 'string') cam.folder = cam.folder.replace(/\\/g, '/').trim(); else delete cam.folder;
       cam.path = typeof cam.path === 'string' ? cam.path.trim().slice(0, 400) : '';
       delete cam.folderName; // 作りかけの版の目印(使わない)
-      const fc = parseInt(cam.alerts.fail.count, 10);
-      cam.alerts.fail.count = isFinite(fc) && fc >= 1 ? Math.min(1000, fc) : null;
       cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
       cam.notify = cleanCameraNotify(c.notify);
       return cam;
@@ -189,13 +180,7 @@
     return arr.length ? arr : fallback;
   }
 
-  /* 新しい写真がないとき、何回続いたら知らせるか(カメラごとの値がなければ一括の設定) */
-  function nonewLimit(cam, numbers) {
-    const c = cam && cam.alerts && cam.alerts.fail ? cam.alerts.fail.count : null;
-    return Math.max(1, c != null ? c : (numbers && numbers.nonewCount) || 1);
-  }
-
-  const api = { OLD_ALERT_NAMES, nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1062,7 +1062,7 @@
   function recsSummary(recs) {
     const c = { ok: 0, alert: 0, fail: 0 };
     recs.forEach((r) => { c[r.result]++; });
-    return '正常 ' + c.ok + ' / アラート ' + c.alert + ' / 失敗 ' + c.fail;
+    return '正常 ' + c.ok + ' / アラート ' + c.alert;
   }
 
   function fmtShort(t) {
@@ -1097,7 +1097,7 @@
       '<input type="date" id="dayPick" value="' + ui.day + '">' +
       '<button class="icon" data-day="1" title="次の日"' + (isToday ? ' disabled' : '') + '>' + ICON.right + '</button>' +
       (isToday ? '' : '<button data-day="today">今日</button>') + '</span><span class="grow"></span>' +
-      '<div class="legend"><span><i class="lg ok">' + ICON.okMark + '</i>正常撮影</span><span><i class="lg fail">' + ICON.failMark + '</i>撮影失敗</span><span><i class="lg alert">' + ICON.alertTri + '</i>アラートあり</span></div></div>' +
+      '<div class="legend"><span><i class="lg ok">' + ICON.okMark + '</i>正常撮影</span><span><i class="lg alert">' + ICON.alertTri + '</i>アラートあり</span></div></div>' +
       '<div class="tl-cols" style="grid-template-columns:repeat(' + count + ',1fr)">' + cols + '</div></div>';
   }
 
@@ -1157,7 +1157,14 @@
         }
         $('.lt', cell).textContent = U.fmtDateTime(r.time);
       } catch (e) {
-        imgBox.innerHTML = '<div class="noimg">フォルダが開けません</div>';
+        // フォルダが一時的に読めないときは、知らせずに最後の写真のまま
+        if ($('img', imgBox)) continue;
+        const last = CM.runtime(cam.id).last;
+        const url = last && last.file ? (await CM.imageUrl(cam, last.file).catch(() => null)) || (await CM.photoCopyUrl(cam, last.file).catch(() => null)) : null;
+        if (url) {
+          imgBox.innerHTML = '<img src="' + url + '" data-name="' + esc(last.file) + '" alt="">';
+          $('.lt', cell).textContent = U.fmtDateTime(last.taken);
+        } else imgBox.innerHTML = '<div class="noimg">まだ写真がありません</div>';
       }
     }
   }
@@ -1333,7 +1340,7 @@
   async function renderHistory(view) {
     const h = ui.hist;
     const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (h.cam === c.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
-    const resOpts = [['', 'すべて'], ['ok', '正常'], ['fail', '撮影失敗'], ['alert', 'アラートあり(すべて)']].concat(S.ALERT_TYPES.filter((t) => t.id !== 'fail').map((t) => [t.id, 'アラート: ' + t.name]));
+    const resOpts = [['', 'すべて'], ['ok', '正常'], ['alert', 'アラートあり(すべて)']].concat(S.ALERT_TYPES.map((t) => [t.id, 'アラート: ' + t.name]));
     if (!h.items) h.items = await CM.queryRecords(h.from, h.to, h.cam, h.result);
     // 並び順(新しい順・古い順・カメラ順。カメラ順のときは同じカメラの中で新しい順)
     const camNo = (r) => { const c = CM.camera(r.cameraId); return c ? c.no : 99999; };
@@ -1529,7 +1536,6 @@
       '<div class="panel wide"><h3>数値</h3><div class="form" style="grid-template-columns:260px 1fr 260px 1fr">' +
       numRow('defaultInterval', '取得の間隔の初期値(新しいカメラ)', '分', 1, 1440) +
       numRow('liveReload', '画面の読み直し間隔(ライブ・定期撮影)', '秒', 1, 3600) +
-      numRow('nonewCount', '新しい写真がないとき、知らせるまでの連続回数', '回(カメラごとに変えられます)', 1, 1000) +
       numRow('defaultSens', 'アラートの感度の初期値', '%', 0.1, 100, 0.1) +
       numRow('pixelThreshold', '1画素を「違う」とみなす明るさの差', '(0〜255)', 1, 255) +
       numRow('compareMinPct', '見比べで赤い枠を付ける違いの最小の大きさ', '%(写真の面積に対して。これより小さい違いは枠を付けない)', 0, 100, 0.01) +
@@ -1614,15 +1620,11 @@
     delete CM.tempDirs[cam.id];
     const a = cam.alerts;
     const HELP = {
-      fail: 'フォルダが開けない、または新しい写真が来ていないとき',
       change: 'ひとつ前の写真と比べて',
       led: '監視範囲の点灯・消灯が変わったとき(監視範囲は下で描きます)',
     };
-    const failRowHtml = (f) => '<span class="muted">フォルダが開けないときはすぐ知らせます。新しい写真がないときは</span> ' +
-      '<input type="number" id="cFailCount" min="1" max="1000" value="' + (f.count != null ? f.count : '') + '" placeholder="' + CM.settings.numbers.nonewCount + '" aria-label="知らせるまでの回数"> ' +
-      '<span class="muted">回続いたら知らせる(空欄なら一括の設定の ' + CM.settings.numbers.nonewCount + ' 回。それまでも失敗は記録に残ります)</span>';
     const alertRow = (t) => '<label><input type="checkbox" data-al="' + t.id + '"' + (a[t.id].on ? ' checked' : '') + '> ' + t.name + '</label><div>' +
-      (t.id === 'fail' ? failRowHtml(a.fail) : t.id === 'led' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
+      (t.id === 'led' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
     const m = modal(
       '<h2>' + (isNew ? 'カメラを追加' : 'カメラを編集') + '</h2>' +
       '<div class="form">' +
@@ -1663,7 +1665,6 @@
       cam.enabled = $('#cEnabled', m).checked;
       $$('[data-al]', m).forEach((el) => { cam.alerts[el.dataset.al].on = el.checked; });
       $$('[data-sens]', m).forEach((el) => { cam.alerts[el.dataset.sens].sens = U.clampNum(el.value, 0.1, 100, cam.alerts[el.dataset.sens].sens); });
-      { const v = parseInt($('#cFailCount', m).value, 10); cam.alerts.fail.count = isFinite(v) && v >= 1 ? Math.min(1000, v) : null; }
       cam.notify = { mode: $('#cNotify', m).value, ways: {} };
       $$('[data-cn]', m).forEach((el) => { cam.notify.ways[el.dataset.cn] = el.checked; });
       cam.leds = leds.map((l) => Object.assign({}, l, { name: (l.name || '').trim() || '監視範囲' }));
@@ -2576,10 +2577,9 @@
     const cam = CM.camera(id);
     if (!CM.camReady(cam)) { toast('このPCで、このカメラの写真のフォルダを選んでください(編集から選べます)', 'fail', { seconds: 5 }); return; }
     const rec = await CM.check(cam, Date.now(), { full: true });
-    if (!rec) return;
+    if (!rec) { toast(cam.name + ': 新しい写真はありません(最後の写真のままです)', 'info', { seconds: 4 }); return; }
     if (ui.camId === id) { ui.day = U.ymd(new Date(rec.taken)); ui.recId = rec.id; ui.thumbPage = 0; }
-    if (rec.result === 'fail') toast(cam.name + ': 撮影失敗(' + CM.failText(rec) + ')', 'fail', { seconds: 6 });
-    else { const n = CM.runtime(id).lastBatch || 1; toast(cam.name + ': ' + (n > 1 ? '増えていた写真' + n + '枚を記録しました(最新: ' + rec.file + ')' : '取得しました(' + rec.file + ')'), 'info'); }
+    { const n = CM.runtime(id).lastBatch || 1; toast(cam.name + ': ' + (n > 1 ? '増えていた写真' + n + '枚を記録しました(最新: ' + rec.file + ')' : '取得しました(' + rec.file + ')'), 'info'); }
     render();
   }
 
