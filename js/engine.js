@@ -1086,6 +1086,91 @@
     return rec;
   };
 
+  /* ---------- 検査し直す(監視範囲を変えたあと) ----------
+   * このカメラの写真がある記録を古い順に全部、今の監視範囲で測り直す。
+   * 写真は読むだけ。記録の点灯・消灯と変化(時刻がひとつ前の記録と比べる)を書き直す。
+   * アラートの一覧と対応の記録は変えず、新しいアラートも知らせも出さない。写真が消えている記録は飛ばして数える。 */
+  CM.rechecking = {};
+  CM.recheckCount = async function (camId) {
+    let n = 0;
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((x) => x.replace(/\.json$/, '')); } catch (e) { days = []; }
+    for (const d of days) { await CM.loadDay(d); n += CM.recordsFor(camId, d).filter((x) => x.file).length; }
+    return n;
+  };
+  CM.recheck = async function (camId) {
+    const cam = CM.camera(camId);
+    if (!cam || !CM.backend) return null;
+    const r = CM.runtime(cam.id);
+    if (r.catching || CM.rechecking[cam.id]) return null;
+    r.catching = true; // 検査し直す間は、ふだんの見回りを待たせる
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((x) => x.replace(/\.json$/, '')).sort(); } catch (e) { days = []; }
+    const list = [];
+    for (const d of days) {
+      await CM.loadDay(d);
+      CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) list.push({ rec: x, day: d }); });
+    }
+    list.sort((a, b) => a.rec.taken - b.rec.taken);
+    const prog = { cameraId: cam.id, name: cam.name, done: 0, total: list.length };
+    CM.rechecking[cam.id] = prog;
+    CM.emit('change');
+    const leds = cam.leds || [];
+    const ledOn = !!(cam.alerts.led && cam.alerts.led.on);
+    const dirty = new Set();
+    let prev = null, missing = 0, changed = 0, last = null, seenMissing = 0;
+    const measuredMissing = (m) => { const hit = m !== seenMissing; seenMissing = m; return hit; };
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const { rec, day } = list[i];
+        const before = JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.alertTypes, rec.result]);
+        if (!leds.length) {
+          delete rec.leds; delete rec.ledChanges;
+          rec.alertTypes = (rec.alertTypes || []).filter((t) => t !== 'led');
+        } else {
+          const f = await CM.readSourceFile(cam, rec.file);
+          let cur = null;
+          if (f) { try { cur = await CM.measureLeds(f, leds); } catch (e) { cur = null; } }
+          if (!cur) { missing++; } // 写真がない記録はそのまま。比べる相手は、その前に測れた記録のまま
+          else {
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, v: x.v, th: x.th, on: x.on }));
+            const changes = prev ? cur.filter((x) => prev[x.id] !== undefined && prev[x.id] !== x.on)
+              .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on })) : [];
+            if (changes.length) { rec.ledChanges = changes; changed++; } else delete rec.ledChanges;
+            const types = (rec.alertTypes || []).filter((t) => t !== 'led');
+            if (changes.length && ledOn) types.push('led');
+            rec.alertTypes = types;
+            prev = toLedMap(cur);
+            last = cur;
+          }
+        }
+        if (!measuredMissing(missing)) {
+          if (rec.result !== 'fail') rec.result = rec.alertTypes.length ? 'alert' : 'ok';
+          rec.rechecked = Date.now();
+        }
+        if (JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.alertTypes, rec.result]) !== before) dirty.add(day);
+        prog.done = i + 1;
+        if (prog.done % IMPORT_STEP === 0 || prog.done === list.length) {
+          for (const d of dirty) await saveDay(d);
+          dirty.clear();
+          CM.emit('change');
+          await new Promise((res) => setTimeout(res, 0));
+        }
+      }
+    } finally {
+      for (const d of dirty) await saveDay(d);
+      delete CM.rechecking[cam.id];
+      r.catching = false;
+    }
+    // ふだんの見回りは、今の監視範囲で測った最新の写真と比べて続ける
+    r.prevLeds = leds.length && last ? toLedMap(last) : null;
+    const res = { id: U.uid('nt'), kind: 'recheck', cameraId: cam.id, name: cam.name, count: list.length - missing, missing: missing, changed: changed, leds: leds.length, at: Date.now() };
+    CM.notices = CM.notices.filter((x) => !(x.kind === 'recheck' && x.cameraId === cam.id));
+    CM.notices.push(res);
+    CM.emit('change');
+    return res;
+  };
+
   /* 全部のカメラ。終わったら、まとめのお知らせを1つ出す */
   CM.catchUpAll = async function (why, cams) {
     const results = [];

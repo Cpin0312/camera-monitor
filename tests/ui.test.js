@@ -884,6 +884,51 @@ async function firstRun() {
     check(w.CM.recordsFor(cam.id, day).filter((x) => x.file === 'old/late.jpg').length === 1, '同じ写真は2回記録しない');
     w.CM.camDirs[cam.id] = base;
   }
+  {
+    // 監視範囲を変えたら、これまでの記録を今の監視範囲で検査し直す
+    const next = JSON.parse(JSON.stringify(w.CM.settings));
+    next.cameras[0].leds = [
+      { id: 'L1', name: '範囲1', rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, threshold: 120 },
+      { id: 'L2', name: '範囲2', rect: { x: 0.6, y: 0.5, w: 0.2, h: 0.2 }, threshold: 120 },
+    ];
+    next.cameras[0].alerts.led = { on: true };
+    await w.CM.applySettings(next);
+    const all = () => [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor(cam.id, d))).filter((x) => x.file);
+    const alertsBefore2 = JSON.stringify(w.CM.alerts);
+    const roBefore = w.__roLog.length;
+    click(w, $(w, '#editCam'), '編集'); await sleep(400);
+    check(!!$(w, '#cRecheck'), 'カメラの編集に「記録を検査し直す」ボタンがある');
+    change(w, $(w, '[data-led-th="0"]'), '60', 'しきい値を変える'); await sleep(200);
+    click(w, $(w, '#cSave'), '保存する'); await sleep(600);
+    check(/今の監視範囲で古い順に検査し直しますか/.test(text(w, '#dialogRoot')) && /アラートの一覧と対応の記録は変えず/.test(text(w, '#dialogRoot')), '監視範囲を変えて保存すると、検査し直すか聞く');
+    click(w, $(w, '#dialogRoot [data-r="1"]'), '検査し直す'); await sleep(2500);
+    const rs = all();
+    const measured = rs.filter((x) => x.leds && x.leds.length === 2 && x.leds[0].th === 60);
+    check(measured.length === rs.length - 1, '写真がある記録は全部、今の監視範囲で測り直す: ' + measured.length + '/' + rs.length);
+    check(rs.filter((x) => x.file === 'old/late.jpg' && !x.rechecked).length === 1, '写真がもうない記録は飛ばす');
+    const sorted = measured.slice().sort((a, b) => a.taken - b.taken);
+    let okChanges = true;
+    for (let i = 1; i < sorted.length; i++) {
+      const p = {}; sorted[i - 1].leds.forEach((x) => { p[x.id] = x.on; });
+      const n = sorted[i].leds.filter((x) => p[x.id] !== x.on).length;
+      if (n !== ((sorted[i].ledChanges || []).length)) okChanges = false;
+    }
+    check(okChanges, '点灯・消灯の変化は、時刻がひとつ前の記録と比べて書き直す');
+    check(JSON.stringify(w.CM.alerts) === alertsBefore2, 'アラートの一覧と対応の記録は変えない・新しく作らない');
+    check(w.__roLog.length === roBefore, '検査し直しでも、写真のフォルダには何も書かない: ' + w.__roLog.slice(roBefore).join(','));
+    check(/今の監視範囲で検査し直しました/.test(text(w, '#banners')) && /写真が元のフォルダにない記録 1 件は飛ばしました/.test(text(w, '#banners')), '終わったら件数を知らせる: ' + text(w, '#banners').slice(0, 120));
+    check(!w.CM.rechecking[cam.id] && !w.CM.runtime(cam.id).catching, '終わると、ふだんの見回りに戻る');
+    const day0 = w.CMUtil.ymd(new Date(sorted[sorted.length - 1].taken));
+    const saved = JSON.parse(await w.CMStorage.browserBackend().readText('records/' + day0 + '.json'));
+    check(saved.some((x) => x.rechecked), '検査し直した結果は記録に保存される');
+    click(w, $(w, '#editCam'), '編集'); await sleep(400);
+    click(w, $(w, '#cRecheck'), '記録を検査し直す'); await sleep(500);
+    check(/検査し直しますか/.test(text(w, '#dialogRoot')), 'ボタンからも検査し直せる');
+    click(w, $(w, '#dialogRoot [data-r="0"]'), 'やめる'); await sleep(200);
+    const back = JSON.parse(JSON.stringify(w.CM.settings));
+    back.cameras[0].leds = [];
+    await w.CM.applySettings(back);
+  }
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
   check(!$(w, '#cBase') && !$(w, '#regionArea') && !/基準画像|変化を見る範囲|指定範囲の変化/.test(text(w, '.modal')), '編集画面に基準画像と変化を見る範囲はない');
   click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);

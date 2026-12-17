@@ -410,7 +410,21 @@
         '(古い順に記録しています。終わるまで、このページを開いたままにしてください。)</span>' +
         '<progress max="' + p.total + '" value="' + p.done + '" title="' + pct + '%"></progress></div>');
     }
+    for (const id of Object.keys(CM.rechecking || {})) {
+      const p = CM.rechecking[id];
+      out.push('<div class="banner notice" data-notice="recheck-run"><span class="grow"><b>' + esc(p.name) + ': 今の監視範囲で記録を検査し直しています ' + p.done + '/' + p.total + '</b>' +
+        '(古い順に測り直しています。終わるまで、このページを開いたままにしてください。)</span>' +
+        '<progress max="' + p.total + '" value="' + p.done + '"></progress></div>');
+    }
     for (const nt of CM.notices || []) {
+      if (nt.kind === 'recheck') {
+        out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'の記録 ' + nt.count + ' 件を' +
+          (nt.leds ? '、今の監視範囲で検査し直しました。点灯・消灯が変わった記録は ' + nt.changed + ' 件です。' : '検査し直しました。監視範囲がないので、点灯・消灯の結果を外しました。') +
+          (nt.missing ? '写真が元のフォルダにない記録 ' + nt.missing + ' 件は飛ばしました。' : '') +
+          'アラートの一覧と対応の記録は変えていません。</span>' +
+          '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
+        continue;
+      }
       if (nt.kind === 'import') {
         out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'のフォルダにあった写真 ' + nt.count + ' 枚を、古い順に記録しました' +
           (nt.from ? '(' + U.fmtDateTime(nt.from) + '〜' + U.fmtDateTime(nt.to) + ')' : '') + '。' +
@@ -1160,7 +1174,7 @@
       '<span class="muted">音の種類やメールの宛先などは、設定タブの「知らせ方」のものを使います。</span></div></div>' +
       '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>' +
       '「確認」を押すと、いま表示中の写真が大きな画面で開き、拡大しながら数画素の大きさまで描いたり直したりできます。一覧の行を右クリックすると消せます。</div>' +
-      '<div class="row"><button class="primary" id="cLedEdit">確認</button><span class="muted" id="cPhotoInfo">写真を読み込んでいます…</span></div>' +
+      '<div class="row"><button class="primary" id="cLedEdit">確認</button>' + (isNew ? '' : '<button id="cRecheck">記録を検査し直す</button>') + '<span class="muted" id="cPhotoInfo">写真を読み込んでいます…</span></div>' +
       '<div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
       '</div>' +
       '<div class="acts">' + (isNew ? '' : '<button class="danger" id="cDel">削除</button><span class="grow"></span>') + '<button id="cCancel">やめる</button><button class="primary" id="cSave">' + (isNew ? '追加する' : '保存する') + '</button></div>', true);
@@ -1291,6 +1305,7 @@
       if (CM.settings.cameras.some((c) => c.no === cam.no && c.id !== cam.id)) { tell('番号 ' + cam.no + ' はほかのカメラが使っています。別の番号にしてください。'); return; }
       const next = JSON.parse(JSON.stringify(CM.settings));
       const i = next.cameras.findIndex((c) => c.id === cam.id);
+      const ledsBefore = i >= 0 ? ledKey(next.cameras[i].leds) : null;
       if (i >= 0) next.cameras[i] = cam; else next.cameras.push(cam);
       await CM.applySettings(next);
       if (pickedDir) await CM.setCamFolder(cam.id, pickedDir);
@@ -1298,6 +1313,15 @@
       closeModal();
       if (isNew) { selectCam(cam.id); toast('「' + cam.name + '」を追加しました。', 'info', { seconds: 4 }); }
       else render();
+      // 監視範囲を変えたら、これまでの記録を検査し直すか聞く
+      if (!isNew && ledsBefore !== ledKey(cam.leds)) await offerRecheck(cam.id, '監視範囲が変わりました。');
+    };
+    if ($('#cRecheck', m)) $('#cRecheck', m).onclick = async () => {
+      const saved = CM.camera(cam.id);
+      if (!saved) return;
+      if (ledKey(saved.leds) !== ledKey(leds)) { tell('監視範囲を変えています。先に「保存する」を押してください。保存のあとで、検査し直すか聞きます。'); return; }
+      closeModal();
+      await offerRecheck(cam.id, '');
     };
     if ($('#cDel', m)) $('#cDel', m).onclick = async () => {
       if (!(await ask(DEL_MSG(cam.name), '削除する', { danger: true }))) return;
@@ -1324,6 +1348,20 @@
       if (res) leds = res;
       await showLeds();
     };
+  }
+
+  /* 監視範囲の比べる部分(場所・しきい値・数)。名前だけの変更では検査し直さない */
+  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold])); }
+  /* これまでの記録を、今の監視範囲で検査し直すか聞いて、始める */
+  async function offerRecheck(camId, lead) {
+    const cam = CM.camera(camId);
+    if (!cam) return;
+    const n = await CM.recheckCount(camId);
+    if (!n) { if (!lead) tell('このカメラには、検査し直す記録がまだありません。'); return; }
+    if (!(await ask(lead + '「' + cam.name + '」のこれまでの記録 ' + n + ' 件を、今の監視範囲で古い順に検査し直しますか？' +
+      '写真のフォルダは読むだけです。アラートの一覧と対応の記録は変えず、新しい知らせも出しません。', '検査し直す'))) return;
+    CM.recheck(camId).then((res) => { if (res) render(); }).catch((e) => { console.error(e); toast('検査し直せませんでした: ' + e.message, 'fail', { seconds: 6 }); });
+    render();
   }
 
   /* 定期撮影でいま表示中の、このカメラの記録(写真があるもの) */
