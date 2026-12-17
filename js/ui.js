@@ -255,6 +255,11 @@
           // data-nodraw: 写真の上には何も見せない(定期撮影)。場所は一覧から拡大するときにだけ使う
           if (box.dataset.nodraw) { layer.classList.add('nodraw'); layer.setAttribute('aria-hidden', 'true'); }
         }
+        // 定期撮影で監視範囲を選んで拡大しているときは、写真が替わっても(大きさが違っても)同じ範囲を真ん中に出し直す
+        if (box.parentElement && box.parentElement.classList.contains('mainimg')) {
+          const again = () => keepAreaZoom(box);
+          if (img.complete && img.naturalWidth) again(); else img.addEventListener('load', again, { once: true });
+        }
         if (box.parentElement && box.parentElement.classList.contains('detail-img')) makeViewer(box.parentElement);
       } else {
         box.innerHTML = GONE_HTML;
@@ -314,7 +319,7 @@
       const st = l.on == null ? 'unk' : l.on ? 'on' : 'off';
       const chg = changedIds && changedIds.indexOf(l.id) >= 0 ? ' chg' : '';
       const tip = l.name + (l.v != null ? ' 明るさ ' + l.v : '') + (l.on == null ? '' : l.on ? ' 点灯' : ' 消灯');
-      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" data-lid="' + esc(l.id) + '" title="' + esc(tip) + '" style=""left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
+      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" data-lid="' + esc(l.id) + '" data-r="' + [l.rect.x, l.rect.y, l.rect.w, l.rect.h].join(',') + '" title="' + esc(tip) + '" style="left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
         '<span class="led-tag">' + esc(l.name) + (l.v != null ? ' ' + l.v : '') + '</span></div>';
     });
     return h;
@@ -411,19 +416,56 @@
     if (row.closest('.shoot')) ui.areaSelLid = row.dataset.lid; // 定期撮影で写真が替わっても、同じ場所を見続ける
     return true;
   }
-  /* 監視範囲を大きく出す: 写真の箱の中で、その範囲が真ん中に来るように拡大する */
+  /* 監視範囲を大きく出す: 写真の箱の中で、その範囲が真ん中に来るように拡大する。
+   * 枠の場所は画面の配置からではなく、監視範囲の位置(写真の中の割合)と写真の収まり方から計算する
+   * (定期撮影では枠を見せないので、枠の配置に頼らない)。回した写真でも同じ場所へ行く */
   function zoomToArea(ledBox) {
-    const layer = ledBox.closest('.ovl');
     const holder = ledBox.closest('.mainimg, .detail-img');
-    if (!layer || !holder) return;
+    const pic = ledBox.closest('[data-file]');
+    if (!holder || !pic) return;
+    const r = (ledBox.dataset.r || '').split(',').map(Number);
+    if (r.length !== 4 || r.some((v) => !isFinite(v))) return;
+    const img = pic.querySelector('img');
     const w = holder.clientWidth || 1, h = holder.clientHeight || 1;
-    const lw = layer.offsetWidth || w, lh = layer.offsetHeight || h;
-    const bx = layer.offsetLeft + ledBox.offsetLeft, by = layer.offsetTop + ledBox.offsetTop;
-    const bw = Math.max(1, ledBox.offsetWidth || lw * 0.05), bh = Math.max(1, ledBox.offsetHeight || lh * 0.05);
+    const pw = pic.clientWidth || w, ph = pic.clientHeight || h;
+    // 写真は箱の中に縦横比を保って収まる(余白は上下か左右)
+    const nw = img && img.naturalWidth, nh = img && img.naturalHeight;
+    let iw = pw, ih = ph, ix = 0, iy = 0;
+    if (nw && nh) {
+      const ir = nw / nh, br = pw / ph;
+      if (ir < br) { iw = ph * ir; ix = (pw - iw) / 2; } else { ih = pw / ir; iy = (ph - ih) / 2; }
+    }
+    const ox = pic.offsetParent === holder ? pic.offsetLeft : 0, oy = pic.offsetParent === holder ? pic.offsetTop : 0;
+    let cx = ox + ix + (r[0] + r[2] / 2) * iw, cy = oy + iy + (r[1] + r[3] / 2) * ih;
+    let bw = Math.max(1, r[2] * iw), bh = Math.max(1, r[3] * ih);
+    // 回しているときは、箱の真ん中で回した後の場所にする(zoomTransform と同じ回し方)
+    const main = holder.classList.contains('mainimg');
+    const deg = ((main ? ui.rot.deg : pzState(holder).deg) || 0) % 360;
+    if (deg) {
+      const k = deg % 180 ? Math.min(w / h, h / w) : 1;
+      const a = deg * Math.PI / 180, dx = cx - w / 2, dy = cy - h / 2;
+      cx = w / 2 + k * (dx * Math.cos(a) - dy * Math.sin(a));
+      cy = h / 2 + k * (dx * Math.sin(a) + dy * Math.cos(a));
+      if (deg % 180) { const t = bw; bw = bh; bh = t; }
+      bw *= k; bh *= k;
+    }
     const s = Math.min(ZOOM_MAX, Math.max(1, Math.min(w / (bw * 4), h / (bh * 4))));
-    const z = { s: s, tx: w / 2 - (bx + bw / 2) * s, ty: h / 2 - (by + bh / 2) * s };
-    if (holder.classList.contains('mainimg')) { Object.assign(ui.zoom, z); applyMainZoom(); }
+    const z = { s: s, tx: w / 2 - cx * s, ty: h / 2 - cy * s };
+    if (main) { Object.assign(ui.zoom, z); applyMainZoom(); ui.areaZoom = Object.assign({}, ui.zoom); }
     else { Object.assign(pzState(holder), z); pzApply(holder); }
+    return z;
+  }
+  /* 選んだ監視範囲に合わせた拡大のまま(自分で動かしていない)なら、新しい写真でもその範囲へ合わせ直す */
+  function keepAreaZoom(pic) {
+    const lid = ui.areaSelLid;
+    const az = ui.areaZoom;
+    if (!lid || !az) return;
+    const z = ui.zoom;
+    if (Math.abs(z.s - az.s) > 1e-6 || Math.abs(z.tx - az.tx) > 0.5 || Math.abs(z.ty - az.ty) > 0.5) { ui.areaSelLid = null; ui.areaZoom = null; return; }
+    const lb = $$('.led-box', pic).find((x) => x.dataset.lid === lid);
+    if (!lb) return false;
+    zoomToArea(lb);
+    return true;
   }
   (function areaEvents() {
     const hl = (row, on) => areaBoxes(row).forEach((b) => b.classList.toggle('hl', on));
@@ -2658,7 +2700,12 @@
       if (btn.dataset.mz) {
         const mz = btn.dataset.mz;
         if (mz === 'reset') { ui.zoom = { s: 1, tx: 0, ty: 0 }; ui.rot.deg = 0; applyMainZoom(); }
-        else if (mz === 'rl' || mz === 'rr') { ui.rot.deg = ((ui.rot.deg || 0) + (mz === 'rr' ? 90 : 270)) % 360; applyMainZoom(); }
+        else if (mz === 'rl' || mz === 'rr') {
+          ui.rot.deg = ((ui.rot.deg || 0) + (mz === 'rr' ? 90 : 270)) % 360;
+          // 監視範囲を選んで拡大しているときは、回した後もその範囲を真ん中に出す
+          const m = mainZoomBox();
+          if (!(m && keepAreaZoom(m.inner))) applyMainZoom();
+        }
         else zoomMainCenter(mz === 'in' ? 1.25 : 0.8);
         return;
       }

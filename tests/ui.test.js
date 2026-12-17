@@ -551,6 +551,94 @@ async function ledRun() {
     check($$(w, '.mainimg .ovl').every((o) => o.classList.contains('nodraw')), '定期撮影の写真の上には何も見せない(枠の層は見えない)');
     click(w, $(w, '.main-bar [data-mz="reset"]'), '全体'); await sleep(50);
   }
+  // 一覧の行を押すと、その監視範囲が写真の真ん中に来る(左上ではない)。jsdom は大きさを持たないので、箱と写真の大きさを決めて確かめる
+  {
+    const size = { W: 1600, H: 900, NW: 1600, NH: 900 };
+    const P = w.HTMLElement.prototype, IP = w.HTMLImageElement.prototype;
+    const saved = ['naturalWidth', 'naturalHeight', 'complete'].map((k) => [k, Object.getOwnPropertyDescriptor(IP, k)]);
+    const isBox = (el) => el.classList && (el.classList.contains('mainimg') || !!(el.dataset && el.dataset.file && el.parentElement && el.parentElement.classList.contains('mainimg')));
+    Object.defineProperty(P, 'clientWidth', { configurable: true, get() { return isBox(this) ? size.W : 0; } });
+    Object.defineProperty(P, 'clientHeight', { configurable: true, get() { return isBox(this) ? size.H : 0; } });
+    Object.defineProperty(IP, 'naturalWidth', { configurable: true, get() { return size.NW; } });
+    Object.defineProperty(IP, 'naturalHeight', { configurable: true, get() { return size.NH; } });
+    Object.defineProperty(IP, 'complete', { configurable: true, get() { return true; } });
+    const want = (l, deg) => {
+      const W = size.W, H = size.H, ir = size.NW / size.NH;
+      let iw = W, ih = H, ix = 0, iy = 0;
+      if (ir < W / H) { iw = H * ir; ix = (W - iw) / 2; } else { ih = W / ir; iy = (H - ih) / 2; }
+      let cx = ix + (l.rect.x + l.rect.w / 2) * iw, cy = iy + (l.rect.y + l.rect.h / 2) * ih, bw = l.rect.w * iw, bh = l.rect.h * ih;
+      if (deg) {
+        const k = deg % 180 ? Math.min(W / H, H / W) : 1, a = deg * Math.PI / 180, dx = cx - W / 2, dy = cy - H / 2;
+        cx = W / 2 + k * (dx * Math.cos(a) - dy * Math.sin(a)); cy = H / 2 + k * (dx * Math.sin(a) + dy * Math.cos(a));
+        if (deg % 180) { const t = bw; bw = bh; bh = t; }
+        bw *= k; bh *= k;
+      }
+      const sc = Math.min(40, Math.max(1, Math.min(W / (bw * 4), H / (bh * 4))));
+      let tx = Math.min(0, Math.max(W * (1 - sc), W / 2 - cx * sc)), ty = Math.min(0, Math.max(H * (1 - sc), H / 2 - cy * sc));
+      if (sc === 1) { tx = 0; ty = 0; }
+      return { s: sc, tx, ty, cx, cy };
+    };
+    const z = () => w.CMUI.zoom;
+    const near = (e) => Math.abs(z().s - e.s) < 1e-6 && Math.abs(z().tx - e.tx) < 0.5 && Math.abs(z().ty - e.ty) < 0.5;
+    const inBox = (e) => { const sx = z().tx + e.cx * z().s, sy = z().ty + e.cy * z().s; return sx >= 0 && sx <= size.W && sy >= 0 && sy <= size.H; };
+    const centred = (e) => Math.abs(z().tx + e.cx * z().s - size.W / 2) < 1 && Math.abs(z().ty + e.cy * z().s - size.H / 2) < 1;
+    const leds5 = w.CM.camera('demo_cam5').leds;
+    const ledOf = (row) => leds5.find((x) => x.id === row.dataset.lid);
+    const resetZ = async () => { click(w, $(w, '.main-bar [data-mz="reset"]'), '全体'); await sleep(30); };
+    const boxes = $$(w, '.mainimg .led-box');
+    check(boxes.length === 3 && boxes.every((b) => /left:\s*[\d.]+%/.test(b.getAttribute('style') || '') && (b.dataset.r || '').split(',').length === 4),
+      '監視範囲の枠に位置と大きさが入る(前は書き方の誤りで位置が空になり、左上に寄っていた): ' + (boxes[0] ? boxes[0].getAttribute('style') : ''));
+    const seen = [];
+    for (const row of $$(w, '#view .area-tbl tr[data-lid]')) {
+      await resetZ();
+      click(w, row, '一覧の行 ' + row.dataset.lid); await sleep(30);
+      const e = want(ledOf(row), 0);
+      check(z().s > 1 && near(e) && inBox(e), '「' + ledOf(row).name + '」を押すと、その範囲が写真の中に大きく出る: 倍率' + z().s.toFixed(2) + ' 位置' + Math.round(z().tx) + ',' + Math.round(z().ty) + '(期待 ' + Math.round(e.tx) + ',' + Math.round(e.ty) + ')');
+      if (e.tx < 0 && e.tx > size.W * (1 - e.s) && e.ty < 0 && e.ty > size.H * (1 - e.s)) check(centred(e), '「' + ledOf(row).name + '」は写真の真ん中に来る');
+      seen.push(Math.round(z().tx) + ',' + Math.round(z().ty));
+    }
+    check(new Set(seen).size === seen.length, '範囲ごとに違う場所へ行く: ' + seen.join(' / '));
+    // 写真の縦横比が箱と違う(左右に余白)ときも、その範囲へ行く
+    const row0 = $(w, '#view .area-tbl tr[data-lid]');
+    size.NW = 1000; size.NH = 1000;
+    await resetZ(); click(w, row0, '一覧の行(正方形の写真)'); await sleep(30);
+    { const e = want(ledOf(row0), 0); check(near(e) && inBox(e), '縦横比の違う写真でも、その範囲へ行く: ' + Math.round(z().tx) + ',' + Math.round(z().ty) + '(期待 ' + Math.round(e.tx) + ',' + Math.round(e.ty) + ')'); }
+    size.NW = 1600; size.NH = 900;
+    // 回してから押す / 押してから回す
+    await resetZ();
+    click(w, $(w, '.main-bar [data-mz="rr"]'), '右に回す'); await sleep(30);
+    click(w, row0, '一覧の行(回した写真)'); await sleep(30);
+    { const e = want(ledOf(row0), 90); check(w.CMUI.rot.deg === 90 && near(e) && inBox(e), '回した写真でも、押した範囲が真ん中に来る: ' + Math.round(z().tx) + ',' + Math.round(z().ty) + '(期待 ' + Math.round(e.tx) + ',' + Math.round(e.ty) + ')'); }
+    click(w, $(w, '.main-bar [data-mz="rr"]'), 'もう一度回す'); await sleep(30);
+    { const e = want(ledOf(row0), 180); check(w.CMUI.rot.deg === 180 && near(e), '範囲を選んだまま回すと、回した後もその範囲が真ん中に来る: ' + Math.round(z().tx) + ',' + Math.round(z().ty) + '(期待 ' + Math.round(e.tx) + ',' + Math.round(e.ty) + ')'); }
+    // 写真が替わっても(大きさが違っても)同じ範囲を出し直す
+    await resetZ();
+    click(w, row0, '一覧の行'); await sleep(30);
+    const navR = $(w, '.shoot .nav.r');
+    if (navR && !navR.disabled) {
+      size.NW = 1280; size.NH = 1024;
+      const oldPic = $(w, '.mainimg > [data-file]');
+      click(w, navR, '1つ古い写真'); await sleep(400);
+      const newPic = $(w, '.mainimg > [data-file]');
+      const e = want(ledOf(row0), 0);
+      check(newPic !== oldPic && near(e) && inBox(e), '写真を替えても(大きさが違っても)、選んだ範囲が真ん中のまま: ' + Math.round(z().tx) + ',' + Math.round(z().ty) + '(期待 ' + Math.round(e.tx) + ',' + Math.round(e.ty) + ')');
+      // 自分で拡大を動かしたら、次の写真では合わせ直さない
+      click(w, $(w, '.main-bar [data-mz="in"]'), '拡大'); await sleep(30);
+      const moved = Object.assign({}, z());
+      const navL = $(w, '.shoot .nav.l');
+      click(w, navL, '1つ新しい写真'); await sleep(400);
+      check(!w.CMUI.areaSelLid && Math.abs(z().s - moved.s) < 1e-6, '自分で拡大を動かした後は、写真を替えても勝手に動かさない');
+      size.NW = 1600; size.NH = 900;
+    } else check(false, '古い写真へ移るボタンが押せない');
+    // 5秒ごとの読み直し(描き直し)でも、選んだ範囲のまま
+    await resetZ();
+    const row1 = $(w, '#view .area-tbl tr[data-lid="' + row0.dataset.lid + '"]');
+    click(w, row1, '一覧の行'); await sleep(30);
+    { const before = Object.assign({}, z()); await w.CMUI.render(); await sleep(300); check(before.s > 1 && near(before) && w.CMUI.areaSelLid === row0.dataset.lid, '画面を描き直しても、選んだ範囲の拡大のまま: ' + JSON.stringify(before) + ' → ' + JSON.stringify(z()) + ' ' + w.CMUI.areaSelLid); }
+    await resetZ();
+    delete P.clientWidth; delete P.clientHeight;
+    for (const [k, d] of saved) { if (d) Object.defineProperty(IP, k, d); else delete IP[k]; }
+  }
   click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
   check($$(w, '.modal .led-list tbody tr').length === 3, '日時を押すと、3つの枠の一覧が出る');
   click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
