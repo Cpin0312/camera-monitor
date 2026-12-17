@@ -8,30 +8,35 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="title">
-      <svg class="i" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg>
-      <span id="appName">カメラ監視</span>
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M2.5 9.5l13-4.5 2 5.5-13 4.5z"/><path d="M17.5 8.6l3.5-1.2.9 2.6-3.5 1.2"/><path d="M7.5 13.6l1.2 3.4H4"/><circle cx="9.5" cy="9.6" r="1.6"/></svg></span>
+      <span id="appName">カメラ監視</span><span class="brand-sub" id="appSub">(定期撮影)</span>
     </div>
-    <span class="store" id="storeLabel"></span>
+    <nav class="tabs" id="tabs">
+      <button class="tab" data-tab="live"><svg class="ti" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 3.5h8M10 12h4"/></svg><span>ライブ</span></button>
+      <button class="tab" data-tab="shoot"><svg class="ti" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/><circle cx="12" cy="14" r="2.4"/></svg><span>定期撮影</span></button>
+      <button class="tab" data-tab="alert"><svg class="ti" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>アラート</span><span class="badge hidden" id="alertBadge"></span></button>
+      <button class="tab" data-tab="history"><svg class="ti" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>履歴</span></button>
+      <button class="tab" data-tab="settings"><svg class="ti" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5l1.6 2.6 3-.6.6 3 2.6 1.6-1.4 2.9 1.4 2.9-2.6 1.6-.6 3-3-.6L12 21.5l-1.6-2.6-3 .6-.6-3-2.6-1.6L5.6 12 4.2 9.1l2.6-1.6.6-3 3 .6z"/></svg><span>設定</span></button>
+    </nav>
     <div class="spacer"></div>
+    <span class="store" id="storeLabel"></span>
     <span class="clock" id="clock"></span>
+    <span class="user" id="userBadge"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1.2-4 4-6 7.5-6s6.3 2 7.5 6z"/></svg></span>
   </header>
   <div id="banners"></div>
   <div class="layout">
     <aside class="side">
-      <div class="side-head"><b>撮影元</b><span class="muted" id="camCount"></span></div>
-      <div class="side-filter"><input type="text" id="camFilter" placeholder="名前・番号で絞り込み"></div>
+      <div class="side-area">
+        <div class="side-label">エリア</div>
+        <select id="areaSel" title="エリアを選ぶと、そのエリアのカメラを開きます"></select>
+      </div>
+      <div class="side-head"><svg class="i fold" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg><b>カメラ一覧</b><span id="camCount"></span></div>
       <div class="side-list" id="camList"></div>
-      <div class="side-foot"><button id="addCam" class="primary">＋ 追加</button></div>
+      <div class="side-filter"><input type="text" id="camFilter" placeholder="名前・番号で絞り込み"></div>
+      <div class="side-foot"><button id="addCam">＋ カメラを追加</button></div>
     </aside>
     <main class="main">
-      <nav class="tabs" id="tabs">
-        <button class="tab" data-tab="live">ライブ</button>
-        <button class="tab" data-tab="shoot">定期撮影</button>
-        <button class="tab" data-tab="alert">アラート <span class="badge hidden" id="alertBadge"></span></button>
-        <button class="tab" data-tab="history">履歴</button>
-        <button class="tab" data-tab="settings">設定</button>
-      </nav>
       <section class="view" id="view"></section>
     </main>
   </div>
