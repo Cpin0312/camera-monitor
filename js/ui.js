@@ -52,6 +52,7 @@
     film: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor" stroke="none"/><path d="M7 5v14M17 5v14" stroke="var(--panel)" stroke-width="1.6"/></svg>',
     book: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6.5c3-1.5 6-1.5 9 .5 3-2 6-2 9-.5v12c-3-1.5-6-1.5-9 .5-3-2-6-2-9-.5z" fill="currentColor"/></svg>',
     thumbsIco: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="13" rx="2" fill="currentColor" stroke="none"/><path d="M8 3.5h11.5V15"/></svg>',
+    alertTri: '<svg viewBox="0 0 24 24"><path d="M12 2.5l10.5 18.5h-21z" fill="#f2c230" stroke="#f2c230" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 9v6" stroke="#2b2100" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="18" r="1.3" fill="#2b2100"/></svg>',
     okMark: '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     failMark: '<svg viewBox="0 0 24 24"><path d="M12 5.5v8" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="18" r="1.9" fill="#fff"/></svg>',
     alertMark: '<svg viewBox="0 0 24 24"><path d="M12 3.5l9.5 16.5h-19z" fill="#f2c230" stroke="#3a2c00" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 9.5v5" stroke="#3a2c00" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.3" fill="#3a2c00"/></svg>',
@@ -490,7 +491,7 @@
     }
     let html = '';
     if (!cams.length) {
-      html = '<div class="noimg">カメラがまだありません。<br>下の「＋ カメラを追加」から登録します。</div>';
+      html = '<div class="noimg">カメラがまだありません。<br>設定タブの「＋ カメラを追加」から登録します。</div>';
     }
     for (const g of groups) {
       if (!g.cams.length && f) continue;
@@ -500,7 +501,7 @@
       for (const c of g.cams) {
         const st = CM.cameraState(c);
         const on = c.id === ui.camId;
-        html += '<div tabindex="0" role="button" class="cam-item' + (on ? ' sel' : '') + '" data-cam="' + c.id + '" title="' + esc(stateText(st)) + '(右クリックで編集・一時停止・削除)">' +
+        html += '<div tabindex="0" role="button" class="cam-item' + (on ? ' sel' : '') + '" data-cam="' + c.id + '" title="' + esc(stateText(st)) + '(右クリックで編集・今すぐ取得・一時停止・削除)">' +
           (on ? ICON.camSel : ICON.cam) + '<span class="no">' + c.no + '</span><span class="name">' + esc(c.name) + '</span>' +
           (st === 'ok' || st === 'none' ? '' : '<span class="dot ' + st + '" title="' + esc(stateText(st)) + '"></span>') + '</div>';
       }
@@ -582,19 +583,20 @@
       '<tr><th>次回撮影</th><td>' + (next ? U.hm(new Date(next)) + '(あと' + left + '分)' : '一時停止中') + '</td></tr>' +
       '<tr><th>保存期間</th><td>' + (n.recordDays > 0 ? n.recordDays + '日' : '期限なし') + '</td></tr>' +
       '<tr><th>保存先</th><td title="' + esc(CM.backend ? CM.backend.label : '') + '">' + esc(CM.backend ? CM.backend.label : '未接続') + '</td></tr>';
-    const ledPanelHtml = (cam.leds && cam.leds.length)
-      ? '<div class="panel led-panel"><h3>' + ICON.thumbsIco + '<span>監視範囲' + (rec ? '<span class="muted sub">  ' + U.hm(new Date(rec.taken)) + ' の写真</span>' : '') + '</span></h3>' +
-        ledListHtml(rec && rec.leds, rec && rec.ledChanges, !rec ? 'まだ写真がありません' : rec.result === 'fail' ? '取得に失敗したので判定していません' : 'この写真では判定していません') + '</div>'
-      : wholeDiffPanel(cam, rec);
     view.innerHTML =
       '<div class="shoot">' +
-      '<div class="band shoot-head"><span class="cam-ico">' + ICON.video + '</span><span class="cam-title" title="フォルダ: ' + esc(cam.folder || '(親フォルダそのもの)') + '">' + cam.no + ' ' + esc(cam.name) + '</span>' +
+      '<div class="band shoot-head" data-cam="' + cam.id + '" title="右クリックで編集・今すぐ取得・一時停止"><span class="cam-ico">' + ICON.video + '</span><span class="cam-title" title="フォルダ: ' + esc(cam.folder || '(親フォルダそのもの)') + '">' + cam.no + ' ' + esc(cam.name) + '</span>' +
       '<span class="grow"></span>' + chip(st) +
       '<span class="hd-meta">定期撮影:' + cam.interval + '分間隔</span>' +
       '<span class="hd-meta">最終撮影:' + (lastAt ? ymdHm(lastAt) : '-') + '</span></div>' +
       '<div class="shoot-top">' +
       '<div class="mainimg">' + mainBox +
-      (rec ? '<span class="stamp" title="' + esc(rec.file || '') + '">' + ymdHm(rec.taken) + '</span>' : '') +
+      (rec ? '<span class="stamp" data-recinfo="' + rec.id + '" title="クリックでこの写真の詳しい結果(監視範囲・前回との差)を開く  ' + esc(rec.file || '') + '">' + ymdHm(rec.taken) + '</span>' : '') +
+      // 写真にマウスを乗せたときだけ出す操作(ふだんは写真どおりの見た目)
+      '<div class="hov-acts">' +
+      '<button class="small" id="captureNow"' + (CM.sourceOk ? '' : ' disabled title="先に親フォルダを選んでください"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
+      '<button class="small" id="togglePause">' + (cam.enabled ? ICON.pause + ' 一時停止' : ICON.play + ' 再開') + '</button>' +
+      '<button class="small" id="editCam">編集</button></div>' +
       '<button class="icon nav l" data-step="-1" title="1つ新しい写真(←キー)"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<button class="icon nav r" data-step="1" title="1つ古い写真(→キー)"' + (idx < 0 || idx >= recs.length - 1 ? ' disabled' : '') + '>' + ICON.right + '</button>' +
       (rec && rec.result !== 'fail' ? '<div class="mz" title="写真の上でマウスのホイール: 拡大・縮小 / ドラッグ: 動かす / ダブルクリック: 元の大きさ">' +
@@ -602,21 +604,17 @@
         '<button data-mz="out" title="縮小">−</button><span class="mz-v">100%</span><button data-mz="in" title="拡大">+</button><button data-mz="reset" title="写真全体を出す(向きも元に戻す)">全体</button></div>' : '') +
       '</div>' +
       '<div class="panel thumbs-panel">' +
-      '<div class="thumbs-head">' + ICON.thumbsIco + '<b>時系列(定期撮影)</b><span class="muted cnt">' + thinned.length + '枚</span><span class="grow"></span>' +
-      '<label>表示間隔 <select id="thumbInterval">' + intervals.map((v) => '<option value="' + v + '"' + (v === ui.thumbInterval ? ' selected' : '') + '>' + (v === 0 ? 'すべて' : v >= 60 && v % 60 === 0 ? (v / 60) + '時間' : v + '分') + '</option>').join('') + '</select></label></div>' +
+      '<div class="thumbs-head" title="この日 ' + thinned.length + '枚">' + ICON.thumbsIco + '<b>時系列(定期撮影)</b><span class="grow"></span>' +
+      '<label>表示間隔<select id="thumbInterval">' + intervals.map((v) => '<option value="' + v + '"' + (v === ui.thumbInterval ? ' selected' : '') + '>' + (v === 0 ? 'すべて' : v >= 60 && v % 60 === 0 ? (v / 60) + '時間' : v + '分') + '</option>').join('') + '</select></label></div>' +
       '<div class="thumbs-wrap">' +
       '<button class="tp l" data-tp="-1" title="新しい方へ"' + (ui.thumbPage === 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<div class="thumbs">' + thumbs + '</div>' +
       '<button class="tp r" data-tp="1" title="古い方へ"' + (ui.thumbPage >= pages - 1 ? ' disabled' : '') + '>' + ICON.right + '</button></div>' +
       '<div class="pager-dots">' + Array.from({ length: Math.min(pages, 12) }, (_, i) => '<span class="' + (i === ui.thumbPage ? 'on' : '') + '"></span>').join('') + '</div>' +
       '</div></div>' +
-      '<div class="shoot-mid three">' +
-      '<div class="panel info-panel"><h3>' + ICON.cal + '<span>撮影状況</span><span class="grow"></span>' +
-      '<button class="small primary" id="captureNow"' + (CM.sourceOk ? '' : ' disabled title="先に親フォルダを選んでください"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
-      '<button class="small" id="togglePause">' + (cam.enabled ? ICON.pause + ' 一時停止' : ICON.play + ' 再開') + '</button>' +
-      '<button class="small" id="editCam">編集</button></h3>' +
+      '<div class="shoot-mid">' +
+      '<div class="panel info-panel"><h3>' + ICON.cal + '<span>撮影状況</span></h3>' +
       '<table class="kv kvt">' + statusRows + '</table></div>' +
-      ledPanelHtml +
       '<div class="panel alerts-panel"><h3>' + ICON.bell + '<span>最近のアラート(このカメラ)</span></h3>' + recentHtml + '</div>' +
       '</div>' +
       timelineHtml(all, isToday) +
@@ -693,7 +691,7 @@
     const now = Date.now();
     const cur = recs.find((r) => r.id === ui.recId);
     // 時刻の文字は、多すぎるときは間引く(だいたい24個まで)
-    const every = Math.max(1, Math.ceil(count / 24));
+    const every = Math.max(1, Math.round(60 / seg));
     let cols = '';
     for (let i = 0; i < count; i++) {
       const s = day0 + i * seg * 60000;
@@ -705,15 +703,15 @@
       const title = U.hm(new Date(s)) + '〜' + U.hm(new Date(Math.min(e, day0 + 86400000) - 60000)) + (inSeg.length ? '  ' + inSeg.length + '件 ' + stateText(w) : future ? '  まだ来ていない時刻' : '  記録なし');
       const mark = future ? '' : w === 'ok' ? ICON.okMark : w === 'fail' ? ICON.failMark : w === 'alert' ? ICON.alertMark : '';
       const cls = future ? 'future' : w || 'empty';
-      cols += '<div class="tl-col ' + cls + '"><div class="tl-seg ' + (future ? 'future' : w || '') + (isCur ? ' cur' : '') + '" data-seg="' + i + '" title="' + esc(title) + '">' + mark + '</div>' +
+      cols += '<div class="tl-col ' + cls + (i % every === 0 ? ' hr' : '') + '"><div class="tl-seg ' + (future ? 'future' : w || '') + (isCur ? ' cur' : '') + '" data-seg="' + i + '" title="' + esc(title) + '">' + mark + '</div>' +
         '<i class="tick"></i><span class="lab">' + (i % every === 0 ? U.hm(new Date(s)) : '') + '</span></div>';
     }
-    return '<div class="panel timeline"><div class="tl-head">' + ICON.book + '<b>撮影タイムライン(' + (isToday ? '本日' : ui.day.replace(/-/g, '/')) + ')</b>' +
-      '<span class="tl-day"><button class="icon" data-day="-1" title="前の日">' + ICON.left + '</button>' +
+    return '<div class="panel timeline"><div class="tl-head">' + ICON.book + '<b class="tl-title" data-act="daypop" title="押すと別の日に切り替えられます">撮影タイムライン(' + (isToday ? '本日' : ui.day.replace(/-/g, '/')) + ')</b>' +
+      '<span class="tl-day' + (ui.dayPop || !isToday ? ' open' : '') + '"><button class="icon" data-day="-1" title="前の日">' + ICON.left + '</button>' +
       '<input type="date" id="dayPick" value="' + ui.day + '">' +
       '<button class="icon" data-day="1" title="次の日"' + (isToday ? ' disabled' : '') + '>' + ICON.right + '</button>' +
       (isToday ? '' : '<button data-day="today">今日</button>') + '</span><span class="grow"></span>' +
-      '<div class="legend"><span><i class="lg ok">' + ICON.okMark + '</i>正常撮影</span><span><i class="lg fail">' + ICON.failMark + '</i>撮影失敗</span><span><i class="lg alert">' + ICON.alertMark + '</i>アラートあり</span></div></div>' +
+      '<div class="legend"><span><i class="lg ok">' + ICON.okMark + '</i>正常撮影</span><span><i class="lg fail">' + ICON.failMark + '</i>撮影失敗</span><span><i class="lg alert">' + ICON.alertTri + '</i>アラートあり</span></div></div>' +
       '<div class="tl-cols" style="grid-template-columns:repeat(' + count + ',1fr)">' + cols + '</div></div>';
   }
 
@@ -729,7 +727,7 @@
       '<ol style="line-height:2.2;padding-left:20px">' +
       '<li>' + (CM.setupDoneAt() ? '✓ ' : '') + 'このPCの<b>初期設定</b>をする(PCの名前、写真の親フォルダ、記録の保存先とフォルダ作りなど) <button' + (CM.setupDoneAt() ? '' : ' class="primary"') + ' data-act="setup">初期設定を' + (CM.setupDoneAt() ? '開く' : '始める') + '</button></li>' +
       '<li>' + (srcDone ? '✓ ' : '') + 'カメラの写真が入っている<b>親フォルダ</b>を選ぶ ' + (srcDone ? '<span class="muted">(選択済み: ' + esc(CM.sourceRoot.name) + ')</span>' : '<button class="primary" data-act="source">' + ICON.folder + ' 親フォルダを選ぶ</button>') + '</li>' +
-      '<li>左下の<b>「＋ カメラを追加」</b>で、カメラごとにその中のフォルダを割り当てる <button data-act="addcam"' + (srcDone ? '' : ' disabled') + '>＋ カメラを追加</button></li>' +
+      '<li><b>「＋ カメラを追加」</b>(設定タブにもあります)で、カメラごとにその中のフォルダを割り当てる <button data-act="addcam"' + (srcDone ? '' : ' disabled') + '>＋ カメラを追加</button></li>' +
       '</ol>' +
       '<p class="muted">写真は元のフォルダを読むだけで、コピーも削除もしません。記録はこのパソコンの中(ブラウザの中か、設定で選んだフォルダ)に残ります。</p>' +
       '<p class="muted">このページを閉じている間は取得しません。監視する間は開いたままにしてください。</p>' +
@@ -946,7 +944,7 @@
     const cam = CM.camera(r.cameraId);
     const m = modal('<h2>' + (cam ? cam.no + ' ' + esc(cam.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</h2>' +
       '<div class="detail-img"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file || '') + '"' + ledAttr(r.leds, r.ledChanges) + '>読み込み中…</div></div>' +
-      (r.leds && r.leds.length ? ledListHtml(r.leds, r.ledChanges) : '') +
+      (r.leds && r.leds.length ? ledListHtml(r.leds, r.ledChanges) : cam && !(cam.leds && cam.leds.length) ? wholeDiffPanel(cam, r) : '') +
       '<div class="kv"><div>結果</div><div>' + chip(r.result, CM.resultName(r.result)) + '</div><div>ファイル名</div><div>' + esc(r.file || '-') + '</div>' +
       (r.file ? '<div>写真の時刻</div><div>' + U.fmtDateTime(r.taken) + '</div>' : '') +
       '<div>確認した時刻</div><div>' + U.fmtDateTime(r.checked || r.taken) + '</div>' +
@@ -1950,7 +1948,6 @@
   /* ---------- 操作 ---------- */
   function wire() {
     $('#tabs').addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) setTab(t.dataset.tab); });
-    $('#camFilter').addEventListener('input', (e) => { ui.filter = e.target.value; renderSide(); });
     $('#areaSel').addEventListener('change', (e) => {
       const v = e.target.value;
       if (v === '*') { ui.closedAreas.clear(); renderSide(); return; }
@@ -1958,7 +1955,6 @@
       const first = sortedCams().find((c) => (CM.area(c.areaId) ? c.areaId : '') === v);
       if (first) { selectCamQuiet(first.id); render(); } else renderSide();
     });
-    $('#addCam').addEventListener('click', () => guardSource(() => cameraModal(null)));
 
     $('#camList').addEventListener('click', (e) => {
       const area = e.target.closest('.area-head');
@@ -1972,8 +1968,8 @@
     $('#camList').addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.cam-item, .area-head')) { e.preventDefault(); e.target.click(); }
     });
-    $('#camList').addEventListener('contextmenu', (e) => {
-      const item = e.target.closest('.cam-item');
+    const camMenuOn = (root) => root.addEventListener('contextmenu', (e) => {
+      const item = e.target.closest('.cam-item, .shoot-head[data-cam]');
       if (!item) return;
       e.preventDefault();
       const cam = CM.camera(item.dataset.cam);
@@ -1994,6 +1990,8 @@
         if (c === 'del' && (await ask(DEL_MSG(cam.name), '削除する', { danger: true }))) deleteCamera(cam.id);
       });
     });
+    camMenuOn($('#camList'));
+    camMenuOn($('#view'));
 
     document.body.addEventListener('click', async (e) => {
       const act = e.target.closest('[data-act]');
@@ -2039,6 +2037,7 @@
         }
         if (a === 'source') { await CM.chooseSourceFolder(); toast('親フォルダ「' + CM.sourceRoot.name + '」を選びました', 'info'); render(); }
         if (a === 'addcam') guardSource(() => cameraModal(null));
+        if (a === 'daypop') { ui.dayPop = !ui.dayPop; const d = document.querySelector('.tl-day'); if (d) d.classList.toggle('open', ui.dayPop); }
         if (a === 'setup') setupModal();
         if (a === 'store-browser') { await CM.setStorage('browser'); toast('記録の保存先をブラウザの中にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
         if (a === 'store-folder') { await CM.setStorage('folder'); toast('記録の保存先を「' + CM.backend.handle.name + '」にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
@@ -2096,7 +2095,7 @@
       }
       if (t.matches && t.matches('input[data-pick], input[data-apick], #alertPickAll')) return; // 一覧のチェックは選ぶだけ(開かない)
       if (t.closest && t.closest('td.pick, th.pick')) return;
-      const btn = t.closest('button, [data-rec], [data-seg], [data-alertrow], [data-view]');
+      const btn = t.closest('button, [data-rec], [data-recinfo], [data-seg], [data-alertrow], [data-view]');
       if (!btn) return;
       if (btn.dataset.mz) {
         const mz = btn.dataset.mz;
@@ -2121,6 +2120,7 @@
       }
       if (btn.dataset.tp) { ui.thumbPage = Math.max(0, ui.thumbPage + parseInt(btn.dataset.tp, 10)); render(); return; }
       if (btn.dataset.rec) { ui.recId = btn.dataset.rec; render(); return; }
+      if (btn.dataset.recinfo) { const r = CM.recordsFor(cam.id, ui.day).find((x) => x.id === btn.dataset.recinfo); if (r) showRecordModal(r); return; }
       if (btn.dataset.seg) {
         const seg = Math.max(5, CM.settings.numbers.timelineMin) * 60000;
         const s = U.parseYmd(ui.day).getTime() + parseInt(btn.dataset.seg, 10) * seg;

@@ -198,6 +198,8 @@ async function demoRun() {
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
   check($$(w, '.thumb:not(.blank)').length > 0, 'サムネイルが出る: ' + $$(w, '.thumb:not(.blank)').length);
   check($$(w, '.tl-seg').length === 24, 'タイムラインが24目盛り');
+  check(!$(w, '.tl-day.open') && !$(w, '.shoot-mid .led-panel') && $$(w, '.shoot-mid > .panel').length === 2, '中段は撮影状況と最近のアラートの2つ、日付の切り替えはふだん出ない');
+  check($(w, '.mainimg .hov-acts #captureNow') && $(w, '.mainimg .hov-acts #editCam'), '今すぐ取得・編集は写真にマウスを乗せたときの操作にある');
   check($$(w, '.tl-seg.ok, .tl-seg.alert, .tl-seg.fail').length >= 3, '色のついた目盛りがある');
   const firstStamp = text(w, '.stamp');
   check($(w, '.shoot .nav.l').disabled && !$(w, '.shoot .nav.r').disabled, 'いちばん新しい写真では左(新しい方)が押せず、右(古い方)が押せる');
@@ -414,7 +416,9 @@ async function demoRun() {
   click(w, $(w, '#cSave'), '保存'); await sleep(400);
   check(/倉庫 入口\(改\)/.test(text(w, '#camList')), '名前の変更が左の列に出る');
   // 追加と削除
-  click(w, $(w, '#addCam'), '追加'); await sleep(400);
+  check(!$(w, '#addCam') && !$(w, '#camFilter'), '左の一覧には絞り込み欄と追加ボタンがない(写真どおり)');
+  click(w, $(w, '.tab[data-tab="settings"]'), 'settings'); await sleep(300);
+  click(w, $(w, '#view [data-act="addcam"]'), '設定タブから追加'); await sleep(400);
   $(w, '#cFolder').value = 'camera02';
   click(w, $(w, '#cSave'), '追加する'); await sleep(400);
   check($$(w, '.cam-item').length === 6, 'カメラを追加できる');
@@ -449,7 +453,10 @@ async function ledRun() {
   // 定期撮影タブ: 写真の上の枠と横の一覧
   click(w, $(w, '.cam-item[data-cam="demo_cam5"]'), 'カメラ5'); await sleep(200);
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(500);
-  check($$(w, '.led-list tbody tr').length === 3, '写真の横に3つの枠の一覧');
+  check(!$(w, '#view .led-list'), '定期撮影の画面には監視範囲の一覧の枠を出さない(写真どおり)');
+  click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
+  check($$(w, '.modal .led-list tbody tr').length === 3, '日時を押すと、3つの枠の一覧が出る');
+  click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
   check($$(w, '.mainimg .led-box').length === 3, '写真の上に枠が3つ重なる');
   check($$(w, '.mainimg > [data-file] .led-box').length === 3, '監視範囲の枠は写真と同じ箱に入る(拡大しても位置がそろう)');
   {
@@ -761,7 +768,9 @@ async function firstRun() {
   check($$(w, '.cam-item').length === 1, '1台目を追加');
   click(w, $(w, '#captureNow'), '今すぐ取得'); await sleep(800);
   check($$(w, '.thumb:not(.blank)').length === 1, '取得した写真が時系列に出る');
-  check(/前回の写真との比較/.test(text(w, '#view')) && /最初の1枚/.test(text(w, '#view')), '監視範囲がないと、前回の写真との比較が出る');
+  click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
+  check(/前回の写真との比較/.test(text(w, '.modal')) && /最初の1枚/.test(text(w, '.modal')), '監視範囲がないと、日時を押した詳しい結果に前回の写真との比較が出る');
+  click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
   check(!$(w, '#cBase') && !$(w, '#regionArea') && !/基準画像|変化を見る範囲|指定範囲の変化/.test(text(w, '.modal')), '編集画面に基準画像と変化を見る範囲はない');
   click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);

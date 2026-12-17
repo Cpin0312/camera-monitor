@@ -9,13 +9,13 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo"><svg viewBox="0 0 24 24"><path d="M2.5 9.5l13-4.5 2 5.5-13 4.5z"/><path d="M17.5 8.6l3.5-1.2.9 2.6-3.5 1.2"/><path d="M7.5 13.6l1.2 3.4H4"/><circle cx="9.5" cy="9.6" r="1.6"/></svg></span>
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M3 10.2l12.2-4.6 2.3 6.1-12.2 4.6z" fill="#fff" stroke="none"/><path d="M17.6 8.4l3.4-1.3.9 2.5-3.4 1.3z" fill="#fff" stroke="none"/><path d="M8.2 15.4l1 3.1H4.5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.6" cy="10.6" r="1.9" fill="#3d6fd8" stroke="none"/></svg></span>
       <span id="appName">カメラ監視</span><span class="brand-sub" id="appSub">(定期撮影)</span>
     </div>
     <nav class="tabs" id="tabs">
       <button class="tab" data-tab="live"><svg class="ti" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 3.5h8M10 12h4"/></svg><span>ライブ</span></button>
       <button class="tab" data-tab="shoot"><svg class="ti" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/><circle cx="12" cy="14" r="2.4"/></svg><span>定期撮影</span></button>
-      <button class="tab" data-tab="alert"><svg class="ti" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>アラート</span><span class="badge hidden" id="alertBadge"></span></button>
+      <button class="tab" data-tab="alert"><svg class="ti" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="badge hidden" id="alertBadge"></span><span>アラート</span></button>
       <button class="tab" data-tab="history"><svg class="ti" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>履歴</span></button>
       <button class="tab" data-tab="settings"><svg class="ti" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5l1.6 2.6 3-.6.6 3 2.6 1.6-1.4 2.9 1.4 2.9-2.6 1.6-.6 3-3-.6L12 21.5l-1.6-2.6-3 .6-.6-3-2.6-1.6L5.6 12 4.2 9.1l2.6-1.6.6-3 3 .6z"/></svg><span>設定</span></button>
     </nav>
@@ -33,8 +33,6 @@
       </div>
       <div class="side-head"><svg class="i fold" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg><b>カメラ一覧</b><span id="camCount"></span></div>
       <div class="side-list" id="camList"></div>
-      <div class="side-filter"><input type="text" id="camFilter" placeholder="名前・番号で絞り込み"></div>
-      <div class="side-foot"><button id="addCam">＋ カメラを追加</button></div>
     </aside>
     <main class="main">
       <section class="view" id="view"></section>
