@@ -271,6 +271,7 @@ async function demoRun() {
   click(w, $(w, '.tab[data-tab="live"]'), 'tab live'); await sleep(600);
   check($$(w, '.live-cell').length === 4, 'ライブに4台');
   check($$(w, '.live-cell img').length >= 3, 'ライブに写真が出る: ' + $$(w, '.live-cell img').length);
+  check(!$$(w, '.live-cell .led-box').length && !$$(w, '.live-cell .ovl').length, 'ライブの写真にも枠を重ねない');
   change(w, $(w, '#liveSplit'), '1', '分割1'); await sleep(300);
   check($$(w, '.live-cell').length === 1, '分割1で1台');
   click(w, $(w, '[data-lp="1"]'), '次ページ'); await sleep(300);
@@ -387,11 +388,8 @@ async function demoRun() {
   click(w, $(w, '#histCompare'), '見比べる'); await sleep(300);
   check($$(w, '.compare .detail-img').length === 2, '見比べる画面に2枚');
   await sleep(1500);
-  check(/違う所 \d+ か所|目立った違いはありませんでした/.test(text(w, '#cmpInfo')), '見比べると違う所を調べて知らせる: ' + text(w, '#cmpInfo').slice(0, 40));
-  {
-    const m = /違う所 (\d+) か所/.exec(text(w, '#cmpInfo'));
-    check(!m || $$(w, '.compare .diff-box').length === 2 * +m[1], '違う所は2枚とも赤い枠で囲む: ' + $$(w, '.compare .diff-box').length);
-  }
+  check(/違う所が \d+ か所|目立った違いはありませんでした/.test(text(w, '#cmpInfo')), '見比べると違う所を調べて数を知らせる: ' + text(w, '#cmpInfo').slice(0, 40));
+  check(!$$(w, '.compare .diff-box').length && $$(w, '.compare .ovl').every((o) => o.classList.contains('nodraw')) && !/枠/.test(text(w, '#cmpInfo')), '見比べの写真の上には何も描かない(赤い枠も監視範囲の枠も出さない)');
   check($$(w, '.compare .pzbar').length === 2 && $$(w, '.compare .detail-img.pz').length === 2, '見比べの2枚にも拡大・回転の操作が付く');
   if ($$(w, '.compare .detail-img [data-leds]').length === 2) check($$(w, '.compare .cmp-col .area-tbl').length === 2, '見比べでも、2枚それぞれの横に監視範囲の一覧');
   $(w, '.compare .detail-img').dispatchEvent(new w.WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await sleep(100);
@@ -656,6 +654,7 @@ async function ledRun() {
   }
   click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
   check($$(w, '.modal .led-list tbody tr').length === 3, '日時を押すと、3つの枠の一覧が出る');
+  check($$(w, '.modal .ovl').length > 0 && $$(w, '.modal .ovl').every((o) => o.classList.contains('nodraw')), '記録の詳しい画面の写真にも何も描かない');
   click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
   check($$(w, '.mainimg .led-box').length === 3, '写真の上に枠が3つ重なる');
   check($$(w, '.mainimg > [data-file] .led-box').length === 3, '監視範囲の枠は写真と同じ箱に入る(拡大しても位置がそろう)');

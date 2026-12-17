@@ -275,8 +275,8 @@
     const changed = box.dataset.changed ? JSON.parse(box.dataset.changed) : null;
     if (rect || (leds && leds.length)) {
       const layer = attachOverlay(box, img, rect, leds, changed);
-      // data-nodraw: 写真の上には何も見せない(定期撮影)。場所は一覧から拡大するときにだけ使う
-      if (box.dataset.nodraw) { layer.classList.add('nodraw'); layer.setAttribute('aria-hidden', 'true'); }
+      // 写真の上には何も見せない(監視範囲の設定の画面のほかは、どの画面でも)。場所は一覧から拡大するときにだけ使う
+      layer.classList.add('nodraw'); layer.setAttribute('aria-hidden', 'true');
     }
     // 定期撮影で監視範囲を選んで拡大しているときは、写真が替わっても(大きさが違っても)同じ範囲を真ん中に出し直す
     if (box.parentElement && box.parentElement.classList.contains('mainimg')) {
@@ -1153,7 +1153,6 @@
         if (!old || old.dataset.name !== r.name) {
           imgBox.innerHTML = '<img src="' + r.url + '" data-name="' + esc(r.name) + '" alt="">';
           $('img', imgBox).onerror = () => { CM.forgetImage(cam, r.name); imgBox.innerHTML = GONE_HTML; };
-          if (r.leds && r.leds.length) attachOverlay(imgBox, $('img', imgBox), null, r.leds, null);
         }
         $('.lt', cell).textContent = U.fmtDateTime(r.time);
       } catch (e) {
@@ -1419,7 +1418,7 @@
   }
 
   /* ---------- 見比べ ----------
-     2枚を並べ、拡大・移動・回転はいっしょに動く。違う所を赤い枠で囲み、点灯・消灯が違う監視範囲も枠で示す */
+     2枚を並べ、拡大・移動・回転はいっしょに動く。写真の上には何も描かず、違う所の数と点灯・消灯が違う監視範囲を文と一覧で示す */
   function ledDiffIds(a, b) {
     const mb = new Map((b.leds || []).map((x) => [x.id, x]));
     return (a.leds || []).filter((x) => mb.has(x.id) && x.on != null && mb.get(x.id).on != null && mb.get(x.id).on !== x.on);
@@ -1466,16 +1465,11 @@
     try { regions = await compareDiff(a, b); } catch (err) { regions = null; }
     const info = $('#cmpInfo', m);
     if (!info) return; // 閉じられた
-    const ledText = ledIds.length ? '<br>点灯・消灯が違う監視範囲: <b>' + ledIds.map((x) => esc(x.name)).join('、') + '</b>(黄色い枠)' : '';
+    const ledText = ledIds.length ? '<br>点灯・消灯が違う監視範囲: <b>' + ledIds.map((x) => esc(x.name)).join('、') + '</b>(下の一覧に色が付きます)' : '';
     if (!regions) { info.innerHTML = '写真が読めないので、違う所は調べられませんでした。' + ledText; return; }
-    for (const holder of $$('.compare [data-file]', m)) {
-      const img = $('img', holder);
-      if (!img) continue;
-      const layer = $('.ovl', holder) || attachOverlay(holder, img, null, [], null);
-      layer.insertAdjacentHTML('beforeend', regions.map((r) => '<div class="diff-box" style="left:' + pct(r.x) + ';top:' + pct(r.y) + ';width:' + pct(r.w) + ';height:' + pct(r.h) + '"></div>').join(''));
-    }
-    info.innerHTML = (regions.length ? '違う所 <b>' + regions.length + ' か所</b>を赤い枠で囲みました。' : '目立った違いはありませんでした。') +
-      '<span class="muted">写真の ' + CM.settings.numbers.compareMinPct + '% より小さい違いには枠を付けません(設定で変えられます)。ホイールで2枚いっしょに拡大できます。</span>' + ledText;
+    // 写真の上には何も描かない。違う所は数だけ伝える
+    info.innerHTML = (regions.length ? '違う所が <b>' + regions.length + ' か所</b>あります。' : '目立った違いはありませんでした。') +
+      '<span class="muted">写真の ' + CM.settings.numbers.compareMinPct + '% より小さい違いは数えません(設定で変えられます)。ホイールで2枚いっしょに拡大できます。</span>' + ledText;
   }
 
   function val(o, k) { return o && o[k] != null ? o[k] + '%' : '-'; }
@@ -1538,7 +1532,7 @@
       numRow('liveReload', '画面の読み直し間隔(ライブ・定期撮影)', '秒', 1, 3600) +
       numRow('defaultSens', 'アラートの感度の初期値', '%', 0.1, 100, 0.1) +
       numRow('pixelThreshold', '1画素を「違う」とみなす明るさの差', '(0〜255)', 1, 255) +
-      numRow('compareMinPct', '見比べで赤い枠を付ける違いの最小の大きさ', '%(写真の面積に対して。これより小さい違いは枠を付けない)', 0, 100, 0.01) +
+      numRow('compareMinPct', '見比べで「違う所」と数える最小の大きさ', '%(写真の面積に対して。これより小さい違いは数えない)', 0, 100, 0.01) +
       numRow('renotifyMin', '同じアラートを再び知らせるまでの間', '分', 0, 1440) +
       numRow('recentAlerts', '最近のアラートの表示件数', '件', 1, 50) +
       numRow('tickerCount', '上の帯で順に出す最新のアラート', '件(0は出さない)', 0, 20) +
