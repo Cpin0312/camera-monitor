@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
-const APP = path.join(__dirname, '..');
+const APP = process.env.APP_DIR || path.join(__dirname, '..');
 
 const errors = [];
 const log = (...a) => console.log(...a);
@@ -55,7 +55,8 @@ function makeDom(query, setup) {
   w.URL.createObjectURL = () => 'blob:fake/' + (++n);
   w.URL.revokeObjectURL = () => {};
   w.HTMLCanvasElement.prototype.setPointerCapture = () => {};
-  w.console.error = (...a) => { errors.push(a.map(String).join(' ')); };
+  w.console.error = (...a) => { errors.push(a.map((x) => (x && x.stack) || String(x)).join(' ')); };
+  if (process.env.SHOW_WARN) w.console.warn = (...a) => log('WARN', ...a.map((x) => (x && x.stack) || String(x)));
   w.addEventListener('error', (e) => errors.push('window error: ' + e.message));
   w.addEventListener('unhandledrejection', (e) => errors.push('unhandled: ' + (e.reason && e.reason.stack || e.reason)));
   if (setup) setup(w);
@@ -543,13 +544,11 @@ async function ledRun() {
   check(/露出/.test(text(w, '#view .area-tbl thead')) && /しきい値/.test(text(w, '#view .area-tbl thead')), '一覧の列は確認の画面と同じ(名前・露出・明るさ・しきい値)');
   {
     const row = $(w, '#view .area-tbl tr[data-lid]');
-    row.dispatchEvent(new w.MouseEvent('mouseover', { bubbles: true }));
-    check($$(w, '.mainimg .led-box.hl').length === 1 && $(w, '.mainimg .led-box.hl').dataset.lid === row.dataset.lid, '一覧の行にマウスを乗せると、写真の同じ枠が光る');
-    row.dispatchEvent(new w.MouseEvent('mouseout', { bubbles: true }));
-    check($$(w, '.mainimg .led-box.hl').length === 0, '離すと元に戻る');
     w.CMUI.zoom = { s: 1, tx: 12345, ty: 12345 };
-    row.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true })); await sleep(50);
-    check(w.CMUI.zoom.tx !== 12345 || w.CMUI.zoom.ty !== 12345, '一覧の行をダブルクリックすると、その監視範囲を大きく出す(写真の拡大の位置が変わる)');
+    click(w, row, '一覧の行'); await sleep(50);
+    check(w.CMUI.zoom.tx !== 12345 || w.CMUI.zoom.ty !== 12345, '一覧の行を押すと、写真のその場所へ移動する(写真の拡大の位置が変わる)');
+    check(row.classList.contains('sel'), '押した行に印が付く');
+    check($$(w, '.mainimg .ovl').every((o) => o.classList.contains('nodraw')), '定期撮影の写真の上には何も見せない(枠の層は見えない)');
     click(w, $(w, '.main-bar [data-mz="reset"]'), '全体'); await sleep(50);
   }
   click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
@@ -1003,7 +1002,7 @@ async function firstRun() {
   check($$(w, '.cam-item').length === 1, '1台目を追加');
   const cam = w.CM.settings.cameras[0];
   check(cam.path === '\\\\server\\写真\\camera03' && cam.folder === undefined && w.CM.camReady(cam), '選んだフォルダをこのPCが覚え、設定にはパスが入る: ' + cam.path);
-  check(JSON.parse(w.__tool.text(w.CM.SHARED_FILE)).cameras[0].path === cam.path, '写真のフォルダのパスは設定ファイルにも入る(全員で同じ)');
+  check(readSet(w.__tool).cameras[0].path === cam.path, '写真のフォルダのパスは設定ファイルにも入る(全員で同じ)');
   const inFolder = [];
   for await (const [n] of w.__camDir.entries()) inFolder.push(n);
   const alertsBefore = w.CM.alerts.length;
@@ -1139,10 +1138,10 @@ async function sharedRun() {
   // PC A で設定を変えると、設定ファイルも自動で書き換わる
   await w.CM.applySettings(Object.assign({}, w.CM.settings, { appName: 'PC Aで変えた' }));
   await sleep(400);
-  check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === 'PC Aで変えた', 'このPCで設定を変えると、設定ファイルも自動で書き換わる');
+  check(readSet(share).appName === 'PC Aで変えた', 'このPCで設定を変えると、設定ファイルも自動で書き換わる');
   check(!w.CM.sharedDiffers() && !$(w, '[data-notice="shared"]'), '書いたので「違います」は出ない');
   check(/設定ファイルに書きました/.test(text(w, '#toasts')), '設定ファイルに書いたことを知らせる');
-  check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName && share.text(w.CM.SHARED_FILE).indexOf('テストPC') < 0, '設定ファイルにPC名は入らない');
+  check(readSet(share).appName && share.text(w.CM.SHARED_FILE).indexOf('テストPC') < 0, '設定ファイルにPC名は入らない');
   // PC B は、読み直しの間隔で新しい内容を取り込む
   {
     const wb = makeDom('?demo');
@@ -1158,16 +1157,16 @@ async function sharedRun() {
     await wb.CM.tick(); await sleep(400);
     check(wb.CM.settings.appName === 'PC Aでもう一度', '読み直しの間隔(' + wb.CM.settings.numbers.sharedReloadSec + '秒)が来ると、PC BもPC Aの新しい設定になる');
     check(/設定ファイルが新しくなったので、このPCの設定に反映しました/.test(text(wb, '#toasts')), 'PC Bで反映したことを知らせる');
-    check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === 'PC Aでもう一度', 'PC Bが読み込んでも設定ファイルは変わらない');
+    check(readSet(share).appName === 'PC Aでもう一度', 'PC Bが読み込んでも設定ファイルは変わらない');
     wb.close();
   }
   // ほかのPCが先に書き換えていたら、上書きしない
   {
-    const other = JSON.parse(share.text(w.CM.SHARED_FILE)); other.appName = 'PC Cで変えた';
+    const other = readSet(share); other.appName = 'PC Cで変えた';
     share.files.set(w.CM.SHARED_FILE, { data: JSON.stringify(other), mt: Date.now() + 9000 });
     await w.CM.applySettings(Object.assign({}, w.CM.settings, { appName: 'PC Aで同時に変えた' }));
     await sleep(400);
-    check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === 'PC Cで変えた', 'ほかのPCが先に書き換えていたら上書きしない');
+    check(readSet(share).appName === 'PC Cで変えた', 'ほかのPCが先に書き換えていたら上書きしない');
     check(!!$(w, '[data-notice="shared-conflict"]'), '上書きしなかったことを上に出す');
     click(w, $(w, '[data-notice="shared-conflict"] [data-act="shared-revert"]'), '設定ファイルに合わせる'); await sleep(600);
     check(w.CM.settings.appName === 'PC Cで変えた' && !$(w, '[data-notice="shared-conflict"]'), '「設定ファイルに合わせる」でほかのPCの設定になる');
@@ -1176,10 +1175,10 @@ async function sharedRun() {
   share.writePerm = 'prompt';
   await w.CM.applySettings(Object.assign({}, w.CM.settings, { appName: '許可なしで変えた' }));
   await sleep(400);
-  check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === 'PC Cで変えた', '許可がなければ書かない');
+  check(readSet(share).appName === 'PC Cで変えた', '許可がなければ書かない');
   check(!!$(w, '[data-notice="shared-write"]') && /許可/.test(text(w, '[data-notice="shared-write"]')), '書けなかったことと理由を上に出す');
   click(w, $(w, '[data-notice="shared-write"] [data-act="shared-retry"]'), '許可して書き直す'); await sleep(600);
-  check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === '許可なしで変えた' && !$(w, '[data-notice="shared-write"]'), '許可すると書き直して、知らせが消える');
+  check(readSet(share).appName === '許可なしで変えた' && !$(w, '[data-notice="shared-write"]'), '許可すると書き直して、知らせが消える');
   // ファイルがない・壊れているときは、このPCの設定のまま動き、知らせる
   share.files.delete(w.CM.SHARED_FILE);
   check((await w.CM.loadShared(false)) === 'missing' && w.CM.settings.appName === '許可なしで変えた', 'ファイルがないときは今の設定のまま');
@@ -1251,6 +1250,19 @@ function watchRO(h, log) {
   });
 }
 
+/* ツールのフォルダの設定を、全体のファイルとカメラごとのファイルから1つにまとめて読む(前の版の1つのファイルも読む) */
+const camFileName = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_') + '.json';
+function readSet(dir) {
+  const t = dir.text('camera-monitor-settings.json');
+  if (t == null) return null;
+  const o = JSON.parse(t);
+  if (o.format === 2) {
+    const cd = dir.dirs.get('cameras');
+    o.cameras = o.cameras.map((e) => JSON.parse(cd.text(camFileName(e.id))));
+  }
+  return o;
+}
+
 function fakeFs(w, name, log) {
   const nf = () => { const e = new Error('ない'); e.name = 'NotFoundError'; return e; };
   const mkFile = (dir, n) => ({
@@ -1278,6 +1290,121 @@ function fakeFs(w, name, log) {
     return d;
   };
   return mkDir(name, name + '/');
+}
+
+async function splitRun() {
+  log('== 設定ファイルをカメラごとに分ける(前の版の1つのファイルから自動で移す)');
+  const camOf = (id, name) => ({ id: id, no: 1, name: name, path: 'D:\\カメラ写真\\' + id, interval: 5, enabled: true });
+  const W = {};
+  const boot = (meta, ls) => makeDom('', (win) => {
+    win.localStorage.setItem('cm.setupAt', String(Date.now()));
+    win.localStorage.setItem('cm.pc', 'テストPC');
+    if (ls) Object.keys(ls).forEach((k) => win.localStorage.setItem(k, ls[k]));
+    W.File = win.File;
+    win.showDirectoryPicker = async (o) => { throw new Error('想定外のフォルダ選択: ' + (o && o.id)); };
+    win.__afterStorage = (ww) => {
+      ww.CMStorage.meta.get = async (k) => meta.get(k);
+      ww.CMStorage.meta.set = async (k, v) => { meta.set(k, v); };
+      ww.CMStorage.meta.del = async (k) => { meta.delete(k); };
+    };
+  });
+  const FILE = 'camera-monitor-settings.json';
+  const writes = [];
+  const share = fakeFs(W, 'tool', writes); share.writePerm = 'granted';
+  const store = fakeFs(W, '記録'); store.writePerm = 'granted';
+  const oldText = JSON.stringify({ appName: '前の版の1つのファイル', cameras: [camOf('cam_a', '入口'), camOf('cam_b', '裏口')] }, null, 2);
+  // 読むだけのPC(書き込みの許可がない)では、前の版の形のまま読んで動く
+  {
+    const meta = new Map([['storage', 'folder'], ['recordDir', store], ['sharedDir', share]]);
+    share.writePerm = 'prompt';
+    share.files.set(FILE, { data: oldText, mt: Date.now() - 60000 });
+    const w = boot(meta); await sleep(1200);
+    check(w.CM.settings.cameras.length === 2 && w.CM.settings.cameras[1].name === '裏口', '書けないPCでも、前の版の1つのファイルを読める');
+    check(share.text(FILE) === oldText && !share.dirs.get('cameras'), '書けないPCでは、ファイルを分けない(何も書かない)');
+    w.close();
+  }
+  // 書けるPCで開くと、自動でカメラごとのファイルに分ける
+  share.writePerm = 'granted';
+  const meta = new Map([['storage', 'folder'], ['recordDir', store], ['sharedDir', share]]);
+  const w = boot(meta); await sleep(1500);
+  {
+    const main = JSON.parse(share.text(FILE));
+    const cd = share.dirs.get('cameras');
+    check(main.format === 2 && main.cameras.length === 2 && !main.cameras[0].path && main.appName === '前の版の1つのファイル', '全体のファイルには、全体の設定とカメラの並びだけが入る');
+    check(!!cd && JSON.parse(cd.text('cam_a.json')).name === '入口' && JSON.parse(cd.text('cam_b.json')).path === 'D:\\カメラ写真\\cam_b', 'カメラごとに cameras/カメラのID.json ができる');
+    check(share.text('camera-monitor-settings.v1-backup.json') === oldText, '分ける前のファイルを控えとして一度だけ残す');
+    check(w.CM.settings.cameras.length === 2 && w.CM.settings.appName === '前の版の1つのファイル' && w.CM.shared.split, '分けても設定はそのまま');
+    check(/カメラごとに分けました/.test(text(w, '#toasts')), '分けたことを知らせる');
+    check(!w.CM.sharedDiffers() && !/設定ファイルと違います/.test(text(w, '#banners')), '分けたあとも「違います」は出ない');
+  }
+  // カメラ1台の設定を変えると、そのカメラのファイルだけを書く
+  {
+    writes.length = 0;
+    const next = JSON.parse(JSON.stringify(w.CM.settings)); next.cameras[0].interval = 30;
+    await w.CM.applySettings(next); await sleep(300);
+    check(writes.length === 1 && writes[0] === 'tool/cameras/cam_a.json', 'カメラ1台を変えると、そのカメラのファイルだけ書く: ' + writes.join(', '));
+    check(JSON.parse(share.dirs.get('cameras').text('cam_a.json')).interval === 30, '変えた値がカメラのファイルに入る');
+    writes.length = 0;
+    const n2 = JSON.parse(JSON.stringify(w.CM.settings)); n2.appName = '全体を変えた';
+    await w.CM.applySettings(n2); await sleep(300);
+    check(writes.length === 1 && writes[0] === 'tool/' + FILE, '全体の設定を変えると、全体のファイルだけ書く: ' + writes.join(', '));
+  }
+  // 別のPCが同時に別のカメラを変えても、どちらの変更も消えない
+  {
+    const ls = {}; for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); ls[k] = w.localStorage.getItem(k); }
+    const wb = boot(new Map([['storage', 'folder'], ['recordDir', fakeFs(W, '記録B')], ['sharedDir', share]])); await sleep(1500);
+    check(wb.CM.settings.appName === '全体を変えた' && wb.CM.settings.cameras[0].interval === 30, 'ほかのPCでも、分けたファイルから同じ設定になる');
+    const na = JSON.parse(JSON.stringify(w.CM.settings)); na.cameras[0].name = '入口(PC A)';
+    const nb = JSON.parse(JSON.stringify(wb.CM.settings)); nb.cameras[1].name = '裏口(PC B)';
+    await w.CM.applySettings(na); await sleep(200);
+    share.dirs.get('cameras').files.get('cam_a.json').mt += 1000;
+    await wb.CM.applySettings(nb); await sleep(300);
+    const set = readSet(share);
+    check(set.cameras[0].name === '入口(PC A)' && set.cameras[1].name === '裏口(PC B)', '別のカメラなら、2台のPCが同時に変えても両方の変更が残る');
+    check(!wb.CM.shared.conflict && !$(wb, '[data-notice="shared-conflict"]'), '別のカメラなら、衝突にしない');
+    check(wb.CM.settings.cameras[0].name === '入口(PC A)', '書いたあとに読み直すので、PC BにもPC Aの変更が入る');
+    // 同じカメラを同時に変えたら、上書きしない
+    share.dirs.get('cameras').files.get('cam_b.json').mt += 1000;
+    const na2 = JSON.parse(JSON.stringify(w.CM.settings)); na2.cameras[1].interval = 99;
+    await w.CM.applySettings(na2); await sleep(300);
+    check(w.CM.shared.conflict && JSON.parse(share.dirs.get('cameras').text('cam_b.json')).interval !== 99, '同じカメラのファイルをほかのPCが先に変えていたら、上書きしない');
+    await w.CM.loadShared(true); await sleep(200);
+    check(!w.CM.shared.conflict && w.CM.settings.cameras[1].name === '裏口(PC B)', '設定ファイルに合わせると、ほかのPCの変更になる');
+    wb.close();
+  }
+  // カメラを消すと、そのカメラのファイルも消す。足すとファイルが増える
+  {
+    const n = JSON.parse(JSON.stringify(w.CM.settings)); n.cameras = n.cameras.filter((c) => c.id !== 'cam_b');
+    await w.CM.applySettings(n); await sleep(300);
+    check(!share.dirs.get('cameras').files.has('cam_b.json') && JSON.parse(share.text(FILE)).cameras.length === 1, 'カメラを消すと、そのカメラのファイルも消える');
+    const n2 = JSON.parse(JSON.stringify(w.CM.settings)); n2.cameras.push(camOf('cam_c', '倉庫'));
+    await w.CM.applySettings(n2); await sleep(300);
+    check(JSON.parse(share.dirs.get('cameras').text('cam_c.json')).name === '倉庫', 'カメラを足すと、そのカメラのファイルができる');
+  }
+  // カメラのファイルがなくなったら、読めないと知らせて、勝手に書き直さない
+  {
+    share.dirs.get('cameras').files.delete('cam_c.json');
+    check((await w.CM.loadShared(false)) === 'error' && /cam_c\.json/.test(w.CM.shared.error || ''), 'カメラのファイルがないと、どのファイルかを出す');
+    await sleep(300);
+    check(/設定ファイルを読めませんでした/.test(text(w, '[data-notice="shared"]')), '読めないことを上に出す');
+    const n = JSON.parse(JSON.stringify(w.CM.settings)); n.appName = '読めないときに変えた';
+    await w.CM.applySettings(n); await sleep(300);
+    check(!share.dirs.get('cameras').files.has('cam_c.json') && JSON.parse(share.text(FILE)).appName === '全体を変えた', '読めないときは、勝手に書き直さない');
+    // 「設定ファイルに書き込む」でこのPCの設定で全部を書き直せる
+    await w.CM.writeSharedFile(true); await sleep(200);
+    check(JSON.parse(share.dirs.get('cameras').text('cam_c.json')).name === '倉庫' && w.CM.shared.status !== 'error', '「設定ファイルに書き込む」で、カメラのファイルも書き直せる');
+  }
+  // 書き出しは全部を1つのファイルにまとめる。置くと、また分ける
+  {
+    const ex = JSON.parse(w.CM.sharedExportText());
+    check(!ex.format && ex.cameras.length === 2 && ex.cameras[0].path, '書き出す設定は、カメラも入った1つのファイル');
+    share.files.set(FILE, { data: JSON.stringify(Object.assign(ex, { appName: '手で置いたファイル' })), mt: Date.now() + 30000 });
+    w.CM.shared.readAt = 0;
+    await w.CM.tick(); await sleep(600);
+    check(w.CM.settings.appName === '手で置いたファイル' && JSON.parse(share.text(FILE)).format === 2, '1つのファイルを手で置くと、読み込んで、またカメラごとに分ける');
+  }
+  check(!/カメラ写真/.test(writes.join(',')), '写真のフォルダには何も書かない');
+  w.close();
 }
 
 async function setupRun() {
@@ -1311,7 +1438,7 @@ async function setupRun() {
   click(w, $(w, '[data-su="shared"]'), 'ツールのフォルダを選ぶ'); await sleep(600);
   {
     const made = share.text(w.CM.SHARED_FILE);
-    check(w.CM.sharedRoot === share && made && Array.isArray(JSON.parse(made).cameras), '空のツールのフォルダを選ぶだけで ' + w.CM.SHARED_FILE + ' が作られる');
+    check(w.CM.sharedRoot === share && made && Array.isArray(readSet(share).cameras), '空のツールのフォルダを選ぶだけで ' + w.CM.SHARED_FILE + ' が作られる');
     check(share.asked.indexOf('readwrite') >= 0, '作る前にツールのフォルダへの書き込みの許可を求める');
     check(w.CM.shared.status === 'applied' || w.CM.shared.status === 'same', '作ったあとは共有の設定を読めている: ' + w.CM.shared.status);
     check(!$(w, '[data-su="shared-create"]') && !w.CM.shared.writeError, '作ったので作るボタンもエラーも出ない');
@@ -1341,21 +1468,25 @@ async function setupRun() {
   click(w, $(w, '#cSave'), '追加する'); await sleep(800);
   check(w.CM.camReady(w.CM.settings.cameras[0]), '選んだフォルダで読める');
   check(!store.text('settings.json'), 'カメラを足しても保存先には設定を置かない');
-  check(JSON.parse(share.text(w.CM.SHARED_FILE)).cameras.length === 1, 'カメラを足すと設定ファイルにも自動で入る');
+  check(readSet(share).cameras.length === 1, 'カメラを足すと設定ファイルにも自動で入る');
   check(!/設定ファイルと違います/.test(text(w, '#banners')) && !$(w, '[data-notice="shared-write"]'), '自動で書いたので「違います」も書けない知らせも出ない');
   // 6b. ほかのPCが先に設定ファイルを書き換えていたら、上書きしない
   {
-    const other = JSON.parse(share.text(w.CM.SHARED_FILE));
-    other.cameras[0].name = '入口(ほかのPCで変更)';
-    share.files.set(w.CM.SHARED_FILE, { data: JSON.stringify(other), mt: Date.now() + 5000 });
+    // ほかのPCが、このカメラのファイル(cameras/カメラのID.json)を書き換えた
+    const cid = w.CM.settings.cameras[0].id;
+    const cdir = share.dirs.get('cameras');
+    const fn = camFileName(cid);
+    const other = JSON.parse(cdir.text(fn));
+    other.name = '入口(ほかのPCで変更)';
+    cdir.files.set(fn, { data: JSON.stringify(other), mt: Date.now() + 5000 });
     const next = JSON.parse(JSON.stringify(w.CM.settings)); next.cameras[0].interval = 120;
     await w.CM.applySettings(next); await sleep(300);
-    check(JSON.parse(share.text(w.CM.SHARED_FILE)).cameras[0].name === '入口(ほかのPCで変更)', 'ほかのPCが先に変えていたら、設定ファイルを上書きしない');
+    check(readSet(share).cameras[0].name === '入口(ほかのPCで変更)', 'ほかのPCが先に変えていたら、設定ファイルを上書きしない');
     check(!!$(w, '[data-notice="shared-conflict"]'), 'そのことを上に出す');
     click(w, $(w, '[data-notice="shared-conflict"] [data-act="shared-write"]'), 'このPCの設定で上書きする'); await sleep(300);
     check(/全員/.test(text(w, '#dialogRoot')), '上書きの前に全員に効くことを確かめる');
     click(w, $(w, '#dialogRoot [data-r="1"]'), '書き込む'); await sleep(600);
-    const now = JSON.parse(share.text(w.CM.SHARED_FILE)).cameras[0];
+    const now = readSet(share).cameras[0];
     check(now.name === '入口' && now.interval === 120, '上書きすると設定ファイルがこのPCの設定になる');
     check(!$(w, '[data-notice="shared-conflict"]') && !/設定ファイルと違います/.test(text(w, '#banners')), '上書きしたら知らせが消える');
   }
@@ -1434,7 +1565,7 @@ async function legacyRun() {
     meta.set('storage', 'folder'); meta.set('recordDir', store); meta.set('sharedDir', share);
     const w = boot(meta, typeof picks === 'undefined' ? null : picks); await sleep(1200);
     const made = share.text(w.CM.SHARED_FILE);
-    check(!!made && JSON.parse(made).cameras[0].name === '入口', '設定ファイルがなければ、前の版の控えから一度だけ作る');
+    check(!!made && readSet(share).cameras[0].name === '入口', '設定ファイルがなければ、前の版の控えから一度だけ作る');
     check(!store.text('settings.json'), '作ったら、PCの中の控えは消す');
     check(w.CM.settings.cameras.length === 1 && w.CM.settings.appName === '前の版の設定', '画面は控えの内容のまま');
     w.close();
@@ -1450,11 +1581,11 @@ async function legacyRun() {
     const w = boot(meta, typeof picks === 'undefined' ? null : picks); await sleep(1200);
     check(w.CM.settings.appName === '設定ファイルの設定' && w.CM.settings.cameras[0].name === 'ファイルのカメラ', '設定ファイルがあれば、その内容だけを使う');
     check(!store.text('settings.json'), '設定ファイルがあれば、PCの中の控えは消す');
-    check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === '設定ファイルの設定', '設定ファイルは控えで上書きしない');
+    check(readSet(share).appName === '設定ファイルの設定', '設定ファイルは控えで上書きしない');
     // 設定を変えると設定ファイルにだけ書く
     const next = JSON.parse(JSON.stringify(w.CM.settings)); next.appName = '変えた名前';
     await w.CM.applySettings(next); await sleep(300);
-    check(JSON.parse(share.text(w.CM.SHARED_FILE)).appName === '変えた名前' && !store.text('settings.json'), '設定を変えると設定ファイルにだけ書く');
+    check(readSet(share).appName === '変えた名前' && !store.text('settings.json'), '設定を変えると設定ファイルにだけ書く');
     w.close();
     // 開き直して許可が切れていたら、設定は読めないことを出し、許可すると設定ファイルから読む
     share.perm = 'prompt'; share.writePerm = 'prompt';
@@ -1477,7 +1608,7 @@ async function legacyRun() {
     const w = boot(meta, typeof picks === 'undefined' ? null : picks); await sleep(1200);
     check(w.CM.settings.cameras[0].name === '選ぶ前のカメラ' && /前の版でこのPCに置いていた設定/.test(text(w, '[data-notice="tool"]')), 'ツールのフォルダがまだなら、控えの内容を出して選ぶよう知らせる');
     click(w, $(w, '[data-notice="tool"] [data-act="shared-choose"]'), 'このHTMLがあるフォルダを選ぶ'); await sleep(800);
-    check(JSON.parse(share.text(w.CM.SHARED_FILE) || '{}').cameras[0].name === '選ぶ前のカメラ', '選ぶと控えの内容で設定ファイルを作る');
+    check((readSet(share) || {}).cameras[0].name === '選ぶ前のカメラ', '選ぶと控えの内容で設定ファイルを作る');
     check(!store.text('settings.json') && !$(w, '[data-notice="tool"]'), '作ったら控えを消し、知らせも消える');
     w.close();
   }
@@ -1490,6 +1621,265 @@ async function legacyRun() {
   }
 }
 
+async function naokiFlow() {
+  log('== 本人の手順どおり: 初期化 → 初期設定 → 写真のあるカメラを追加 → 監視範囲 → 検査し直す → ライブ → 開き直す → また初期化');
+  const meta = new Map();
+  const W = {};
+  const fidb = require('fake-indexeddb');
+  const idb = new fidb.IDBFactory();
+  const roLog = [];
+  const tool = fakeFs(W, 'camera-monitor');
+  const photos = fakeFs(W, 'cam9');
+  const H = 3600000;
+  const t0 = Date.now() - 3 * 86400000; // 3日前から1時間おき(コピーした写真は古い更新日時のまま)
+  const shot = (on) => JSON.stringify({ visitor: false, leds: [{ x: 0.08, y: 0.08, w: 0.14, h: 0.14, on: on }, { x: 0.58, y: 0.48, w: 0.14, h: 0.14, on: true }] });
+  [true, true, true, false, false, false].forEach((on, i) => photos.files.set('p0' + (i + 1) + '.jpg', { data: shot(on), mt: t0 + i * H }));
+  let ls = {};
+  const boot = () => makeDom('', (win) => {
+    Object.keys(ls).forEach((k) => win.localStorage.setItem(k, ls[k]));
+    win.indexedDB = idb;
+    W.File = win.File;
+    win.showDirectoryPicker = async (o) => {
+      const id = o && o.id;
+      if (id === 'cm-shared') return tool;
+      if (id === 'cm-camera') return watchRO(photos, roLog);
+      throw new Error('想定外のフォルダ選択: ' + id);
+    };
+    win.__afterStorage = (ww) => {
+      ww.CMStorage.meta.get = async (k) => meta.get(k);
+      ww.CMStorage.meta.set = async (k, v) => { meta.set(k, v); };
+      ww.CMStorage.meta.del = async (k) => { meta.delete(k); };
+    };
+  });
+  const saveLs = (w) => { ls = {}; for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); ls[k] = w.localStorage.getItem(k); } };
+  const rows = (w) => $$(w, '#view tr[data-alertrow]').length;
+  const badge = (w) => { const b = $(w, '#alertBadge'); return b && !b.classList.contains('hidden') ? Number(b.textContent) : 0; };
+  const toAlertTab = async (w) => { click(w, $(w, '.tab[data-tab="alert"]'), 'アラートタブ'); await sleep(400); };
+  const ticker = (w) => { w.CMUI.tickNext(); return text(w, '#alertTicker'); };
+  const addCam = async (w) => {
+    if ($(w, '#view [data-act="addcam"]')) click(w, $(w, '#view [data-act="addcam"]'), 'カメラを追加');
+    else { click(w, $(w, '.tab[data-tab="settings"]'), '設定タブ'); await sleep(300); click(w, $(w, '[data-act="addcam"]'), 'カメラを追加'); }
+    await sleep(500);
+    $(w, '#cPath').value = '\\\\server\\写真\\cam9';
+    click(w, $(w, '#cPickDir'), 'フォルダを選ぶ'); await sleep(800);
+    click(w, $(w, '#cSave'), '追加する'); await sleep(600);
+    return w.CM.settings.cameras[w.CM.settings.cameras.length - 1];
+  };
+  const drawAreasAndRecheck = async (w, cam) => {
+    // 監視範囲を描いた(L1=途中で消えるランプ、L2=ずっと点灯)ことにして、編集から保存 → 検査し直す
+    const next = JSON.parse(JSON.stringify(w.CM.settings));
+    const c = next.cameras.find((x) => x.id === cam.id);
+    c.leds = [
+      { id: 'L1', name: '範囲1', rect: { x: 0.1, y: 0.1, w: 0.1, h: 0.1 }, threshold: 120 },
+      { id: 'L2', name: '範囲2', rect: { x: 0.6, y: 0.5, w: 0.1, h: 0.1 }, threshold: 120 },
+    ];
+    await w.CM.applySettings(next);
+    click(w, $(w, '.cam-item[data-cam="' + cam.id + '"]'), 'カメラを選ぶ'); await sleep(200);
+    click(w, $(w, '.tab[data-tab="shoot"]'), '定期撮影'); await sleep(400);
+    click(w, $(w, '#editCam'), '編集'); await sleep(400);
+    change(w, $(w, '[data-led-th="0"]'), '110', 'しきい値'); await sleep(200);
+    click(w, $(w, '#cSave'), '保存'); await sleep(600);
+    check(/検査し直しますか/.test(text(w, '#dialogRoot')), '監視範囲を変えて保存すると、検査し直すか聞く');
+    click(w, $(w, '#dialogRoot [data-r="1"]'), '検査し直す');
+    for (let i = 0; i < 40 && (w.CM.rechecking[cam.id] || !/検査し直しました/.test(text(w, '#banners'))); i++) await sleep(200);
+  };
+  const resetUi = async (w, settings) => {
+    click(w, $(w, '.tab[data-tab="settings"]'), '設定タブ'); await sleep(400);
+    change(w, $(w, '#rsSettings'), !!settings, '設定も消す');
+    change(w, $(w, '#rsRecords'), true, '記録も消す');
+    click(w, $(w, '[data-act="reset-data"]'), '初期化'); await sleep(400);
+    click(w, $(w, '#dialogRoot [data-r="1"]'), '初期化する'); await sleep(800);
+  };
+
+  // 1. はじめて開く → 初期設定
+  let w = boot();
+  await sleep(800);
+  click(w, $(w, '#banners [data-act="setup"]'), '初期設定を始める'); await sleep(500);
+  $(w, '#suPc').value = '本人PC';
+  click(w, $(w, '[data-su="pc"]'), 'PCの名前'); await sleep(300);
+  click(w, $(w, '[data-su="shared"]'), 'このHTMLがあるフォルダを選ぶ'); await sleep(800);
+  click(w, $(w, '#suDone'), '初期設定を終える'); await sleep(400);
+  // 2. 写真のあるフォルダでカメラを足す(監視範囲はまだない)
+  let cam = await addCam(w);
+  check(!!cam && w.CM.camReady(cam), 'カメラを追加できる');
+  click(w, $(w, '#captureNow'), '今すぐ取得'); await sleep(1500);
+  const recs = (ww, id) => [].concat(...Array.from(ww.CM.days.keys()).map((d) => ww.CM.recordsFor(id, d))).filter((r) => r.file);
+  check(recs(w, cam.id).length === 6, '写真6枚を全部記録: ' + recs(w, cam.id).length);
+  check(w.CM.alerts.length === 0, '監視範囲がないうちは、点灯・消灯のアラートはない');
+  // 3. 監視範囲を描いて、検査し直す
+  await drawAreasAndRecheck(w, cam);
+  let led = w.CM.alerts.filter((a) => a.cameraId === cam.id && a.type === 'led');
+  check(led.length === 1, '検査し直すと、点灯→消灯の写真のアラートを1件作る: ' + led.length);
+  await toAlertTab(w);
+  check(rows(w) === 1, 'アラートタブに出る: ' + rows(w) + '行');
+  check(badge(w) === 1, 'タブの数字も1: ' + badge(w));
+  check(/範囲1/.test(ticker(w)), '上の帯にも出る: ' + ticker(w).slice(0, 60));
+  // 4. ライブ: 新しい写真で点灯に戻る(今の時刻)
+  photos.files.set('p07.jpg', { data: shot(true), mt: Date.now() - 5000 });
+  { const r = w.CM.runtime(cam.id); r.nextDue = Date.now() + H; r.quickAt = 0; }
+  await w.CM.tick(); await sleep(800);
+  led = w.CM.alerts.filter((a) => a.cameraId === cam.id && a.type === 'led');
+  check(led.length === 2, 'ライブで新しい写真の消灯→点灯を見つけてアラートにする: ' + led.length);
+  check($$(w, '#toasts .toast.alert').some((t) => /消灯→点灯/.test(t.textContent)), '画面に知らせが出る(確認を押すまで残る)');
+  await toAlertTab(w);
+  check(rows(w) === 2 && badge(w) === 2, 'アラートタブに2件、数字も2: ' + rows(w) + '/' + badge(w));
+  // 5. ライブ: あとから入った古い日付の写真(3枚目と4枚目のあいだで消灯)
+  photos.files.set('p03b.jpg', { data: shot(false), mt: t0 + 2 * H + 1800000 });
+  { const r = w.CM.runtime(cam.id); r.quickAt = 0; }
+  await w.CM.tick(); await sleep(800);
+  led = w.CM.alerts.filter((a) => a.cameraId === cam.id && a.type === 'led');
+  check(led.length === 3, 'あとから入った古い写真の点灯→消灯もアラートにする: ' + led.length);
+  await toAlertTab(w);
+  check(rows(w) === 3, '古い日時のアラートもタブに出る: ' + rows(w));
+  // 6. 開き直す(同じPC)
+  await sleep(2500);
+  check((await w.CM.cacheInfo()).cams === 1, '記録した写真の一覧と写真の更新日時を、このPCのキャッシュに覚える');
+  saveLs(w); w.close();
+  w = boot(); await sleep(1500);
+  await toAlertTab(w);
+  check(w.CM.alerts.length === 3 && rows(w) === 3 && badge(w) === 3, '開き直してもアラートが残り、タブに出る: ' + w.CM.alerts.length + '/' + rows(w) + '/' + badge(w));
+  check(w.CM.cacheStats.seenHit >= 1 && w.CM.cacheStats.read === 0, '開き直したときは、キャッシュを使って写真を読み直さない: 読んだ ' + w.CM.cacheStats.read + ' 枚 / 使い回し ' + w.CM.cacheStats.reused + ' 枚');
+  {
+    click(w, $(w, '.tab[data-tab="settings"]'), '設定タブ'); await sleep(500);
+    check(/カメラ 1 台ぶん/.test(text(w, '#cacheInfo')), '設定タブにキャッシュの中身が出る: ' + text(w, '#cacheInfo'));
+    click(w, $(w, '[data-act="clear-cache"]'), 'キャッシュを消す'); await sleep(500);
+    check((await w.CM.cacheInfo()).cams === 0 && /まだ何も覚えていません/.test(text(w, '#cacheInfo')) && /キャッシュを消しました/.test(text(w, '#toasts')), '「キャッシュを消す」で消える');
+    const before = w.CM.alerts.length;
+    const readBefore = w.CM.cacheStats.read;
+    await w.CM.check(w.CM.camera(cam.id), null, { onlyNew: true }); await sleep(300);
+    check(w.CM.cacheStats.read - readBefore === 8, 'キャッシュを消したあとの確認では、写真の更新日時を全部読み直す: ' + (w.CM.cacheStats.read - readBefore));
+    check(w.CM.alerts.length === before && recs(w, cam.id).length >= 0, 'キャッシュを消したあとの確認でも、同じ写真を二重に記録しない');
+    let n = 0;
+    for (const f of await w.CM.backend.list('records')) n += JSON.parse(await w.CM.backend.readText('records/' + f)).filter((r) => r.cameraId === cam.id && r.file).length;
+    check(n === 8, '記録は写真8枚ぶんのまま: ' + n);
+    await sleep(2500);
+    check((await w.CM.cacheInfo()).cams === 1, '次の確認でキャッシュを作り直す');
+  }
+  // 7. カメラで絞ってから、設定ごと初期化 → カメラを足し直す
+  await toAlertTab(w);
+  change(w, $(w, 'select[data-af="cam"]'), cam.id, 'カメラで絞る'); await sleep(200);
+  change(w, $(w, 'select[data-af="stage"]'), w.CM.settings.stages[0].id, '状態で絞る'); await sleep(200);
+  await resetUi(w, true);
+  check(w.CM.alerts.length === 0 && w.CM.settings.cameras.length === 0, '設定ごと初期化すると、カメラもアラートも消える');
+  check((await w.CM.cacheInfo()).cams === 0 && !w.localStorage.getItem('cm.cacheDirty'), '初期化すると、このPCのキャッシュも消える');
+  check(roLog.length === 0, '写真のフォルダには何も書かない: ' + roLog.join(','));
+  cam = await addCam(w);
+  await sleep(1500);
+  check(recs(w, cam.id).length === 8, '足し直すと、ボタンを押さなくても写真8枚を全部記録し直す: ' + recs(w, cam.id).length);
+  await drawAreasAndRecheck(w, cam);
+  led = w.CM.alerts.filter((a) => a.cameraId === cam.id && a.type === 'led');
+  check(led.length === 2, '検査し直すと、写真の時刻の順で切り替わった2件(点灯→消灯、消灯→点灯): ' + led.length);
+  await toAlertTab(w);
+  check(rows(w) === 2 && badge(w) === 2, '消したカメラで絞ったままでも、アラートタブに出る: ' + rows(w) + '/' + badge(w));
+  // 8. 記録だけ初期化(監視範囲は残る) → 次の確認で取り込み直す
+  await resetUi(w, false);
+  check(w.CM.alerts.length === 0 && w.CM.camera(cam.id), '記録だけ初期化すると、カメラと監視範囲は残る');
+  check((await w.CM.cacheInfo()).cams === 0, '記録だけの初期化でも、キャッシュを消す');
+  { const r = w.CM.runtime(cam.id); r.nextDue = Date.now() + H; r.quickAt = 0; }
+  await w.CM.tick(); await sleep(2000);
+  led = w.CM.alerts.filter((a) => a.cameraId === cam.id && a.type === 'led');
+  check(recs(w, cam.id).length === 8 && led.length === 2, '数秒ごとの読み直しで取り込み直し、監視範囲を測ってアラートをタブに入れる: ' + recs(w, cam.id).length + '件 / ' + led.length);
+  await toAlertTab(w);
+  check(rows(w) === 2 && badge(w) === 2, 'アラートタブとタブの数字: ' + rows(w) + '/' + badge(w));
+  check(roLog.length === 0, '最後まで写真のフォルダには何も書かない: ' + roLog.join(','));
+  w.close();
+}
+
+async function perfRun() {
+  // 開くたびの読み直しの量を測る(写真が多いフォルダ)。ONLY=perfRun で動かす。PERF_N で写真の枚数
+  const N = Number(process.env.PERF_N || 1200);
+  log('== 写真 ' + N + ' 枚のカメラで、開いたときと数秒ごとの読み直しの量を測る');
+  const meta = new Map();
+  const W = {};
+  const fidb = require('fake-indexeddb');
+  const idb = new fidb.IDBFactory();
+  const tool = fakeFs(W, 'camera-monitor');
+  const photos = fakeFs(W, 'cam9');
+  const cnt = { getFile: 0, dayRead: 0 };
+  const t0 = Date.now() - 60 * 86400000;
+  const step = Math.floor((60 * 86400000) / N);
+  const shot = (on) => JSON.stringify({ visitor: false, leds: [{ x: 0.08, y: 0.08, w: 0.14, h: 0.14, on: on }] });
+  for (let i = 0; i < N; i++) photos.files.set('p' + String(i).padStart(5, '0') + '.jpg', { data: shot(i % 50 < 25), mt: t0 + i * step });
+  // 写真を読むたびに数える(共有フォルダでは1枚ごとにネットワークの問い合わせになる)
+  // PERF_DELAY: 1枚読むごとの待ち(ミリ秒)。共有フォルダの遅さの代わり
+  const delay = Number(process.env.PERF_DELAY || 0);
+  const fileProxy = (x) => new Proxy(x, { get(tt, kk) {
+    if (kk !== 'getFile') return tt[kk];
+    cnt.getFile++;
+    return delay ? async () => { await sleep(delay); return tt.getFile(); } : tt[kk];
+  } });
+  const counted = (h) => new Proxy(h, { get(t, k) {
+    const v = t[k];
+    if (k === 'entries') return async function* () { for await (const [n, x] of t.entries()) yield [n, x.kind === 'file' ? fileProxy(x) : x]; };
+    if (k === 'getFileHandle') return async (n, o) => fileProxy(await t.getFileHandle(n, o));
+    return typeof v === 'function' ? v.bind(t) : v;
+  } });
+  let ls = {};
+  const boot = () => makeDom('', (win) => {
+    Object.keys(ls).forEach((k) => win.localStorage.setItem(k, ls[k]));
+    win.indexedDB = idb;
+    W.File = win.File;
+    win.showDirectoryPicker = async (o) => {
+      if (o && o.id === 'cm-shared') return tool;
+      if (o && o.id === 'cm-camera') return counted(photos);
+      throw new Error('想定外のフォルダ選択');
+    };
+    win.__afterStorage = (ww) => {
+      ww.CMStorage.meta.get = async (k) => { const v = meta.get(k); return k === 'camDirs' && v ? Object.fromEntries(Object.entries(v).map(([a, b]) => [a, counted(photos)])) : v; };
+      ww.CMStorage.meta.set = async (k, v) => { meta.set(k, v); };
+      ww.CMStorage.meta.del = async (k) => { meta.delete(k); };
+      const bb = ww.CMStorage.browserBackend;
+      ww.CMStorage.browserBackend = () => { const b = bb(); const rt = b.readText; b.readText = (p) => { if (/^records\//.test(p)) cnt.dayRead++; return rt.call(b, p); }; return b; };
+    };
+  });
+  const saveLs = (w) => { ls = {}; for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); ls[k] = w.localStorage.getItem(k); } };
+  let w = boot();
+  await sleep(800);
+  click(w, $(w, '#banners [data-act="setup"]'), '初期設定'); await sleep(400);
+  $(w, '#suPc').value = '測定PC'; click(w, $(w, '[data-su="pc"]'), 'PC名'); await sleep(200);
+  click(w, $(w, '[data-su="shared"]'), '設定の置き場所'); await sleep(600);
+  click(w, $(w, '#suDone'), '終える'); await sleep(300);
+  click(w, $(w, '#view [data-act="addcam"]'), 'カメラを追加'); await sleep(400);
+  $(w, '#cPath').value = '\\\\server\\写真\\cam9';
+  click(w, $(w, '#cPickDir'), 'フォルダを選ぶ'); await sleep(600);
+  click(w, $(w, '#cSave'), '追加'); await sleep(300);
+  const cam = w.CM.settings.cameras[0];
+  const recCount = (ww) => [].concat(...Array.from(ww.CM.days.keys()).map((d) => ww.CM.recordsFor(cam.id, d))).filter((r) => r.file).length;
+  let t = Date.now();
+  for (let i = 0; i < 1200 && (w.CM.importing[cam.id] || w.CM.runtime(cam.id).catching || !w.CM.runtime(cam.id).last); i++) await sleep(250);
+  log('  取り込み: ' + N + ' 枚 ' + ((Date.now() - t) / 1000).toFixed(1) + ' 秒');
+  const res = {};
+  for (const round of [1, 2]) {
+    await sleep(2500); // 使っているあいだに覚えたことを書き終えるまで
+    saveLs(w); w.close();
+    cnt.getFile = 0; cnt.dayRead = 0;
+    t = Date.now();
+    w = boot();
+    for (let i = 0; i < 1200; i++) { await sleep(50); if (w.CM.backend && w.CM.seen[cam.id] && !w.CM.runtime(cam.id).catching) break; }
+    res['open' + round] = { ms: Date.now() - t, getFile: cnt.getFile, dayRead: cnt.dayRead };
+    log('  開く(' + round + '回目): ' + res['open' + round].ms + ' ms、写真の読み取り ' + cnt.getFile + ' 回、記録の日のファイル ' + cnt.dayRead + ' 回');
+  }
+  // 数秒ごとの読み直し(写真が1枚増えた)
+  photos.files.set('zz.jpg', { data: shot(true), mt: Date.now() - 1000 });
+  cnt.getFile = 0; cnt.dayRead = 0;
+  t = Date.now();
+  await w.CM.check(w.CM.camera(cam.id), null, { onlyNew: true });
+  res.quick = { ms: Date.now() - t, getFile: cnt.getFile };
+  log('  数秒ごとの読み直し(1枚増えた): ' + res.quick.ms + ' ms、写真の読み取り ' + cnt.getFile + ' 回');
+  cnt.getFile = 0;
+  t = Date.now();
+  await w.CM.check(w.CM.camera(cam.id), null, { onlyNew: true });
+  log('  数秒ごとの読み直し(増えていない): ' + (Date.now() - t) + ' ms、写真の読み取り ' + cnt.getFile + ' 回');
+  {
+    const b = w.CM.backend;
+    let all = [];
+    for (const n of await b.list('records')) all = all.concat(JSON.parse(await b.readText('records/' + n)).filter((r) => r.cameraId === cam.id && r.file));
+    check(all.length === N + 1 && new Set(all.map((r) => r.file + '|' + r.lastModified)).size === N + 1, '記録は写真の数どおり(重なりなし): ' + all.length);
+  }
+  w.close();
+  return res;
+}
+
 (async () => {
   if (process.env.ONLY) { try { await eval(process.env.ONLY + '()'); } catch (e) { errors.push(process.env.ONLY + ': ' + e.stack); } log('\n== 問題: ' + errors.length); errors.forEach((e) => log(' - ' + e)); process.exit(errors.length ? 1 : 0); }
   try { await demoRun(); } catch (e) { errors.push('demoRun: ' + e.stack); }
@@ -1500,6 +1890,8 @@ async function legacyRun() {
   try { await batchRun(); } catch (e) { errors.push('batchRun: ' + e.stack); }
   try { await setupRun(); } catch (e) { errors.push('setupRun: ' + e.stack); }
   try { await legacyRun(); } catch (e) { errors.push('legacyRun: ' + e.stack); }
+  try { await naokiFlow(); } catch (e) { errors.push('naokiFlow: ' + e.stack); }
+  try { await splitRun(); } catch (e) { errors.push('splitRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);

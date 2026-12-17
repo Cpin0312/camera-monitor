@@ -151,6 +151,7 @@
   function normalize(s) {
     const d = defaultSettings();
     const out = Object.assign({}, d, s || {});
+    delete out.format; // 設定ファイルの形の目印(設定そのものではない)
     out.numbers = Object.assign({}, d.numbers, (s && s.numbers) || {});
     delete out.numbers.recordDays; delete out.numbers.alertDays; // 前の版の保存期間(記録は自動で消さなくなった)
     out.notify = Object.assign({}, d.notify, (s && s.notify) || {});

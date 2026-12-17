@@ -7,7 +7,7 @@
   'use strict';
 
   const DB_NAME = 'camera-monitor';
-  const DB_VER = 1;
+  const DB_VER = 2;
   let dbPromise = null;
 
   function openDb() {
@@ -18,6 +18,7 @@
         const db = req.result;
         if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+        if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache');
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -44,6 +45,15 @@
     get: (key) => idb('meta', 'readonly', (st) => st.get(key)),
     set: (key, value) => idb('meta', 'readwrite', (st) => st.put(value, key)),
     del: (key) => idb('meta', 'readwrite', (st) => st.delete(key)),
+  };
+
+  /* このPCのキャッシュ(記録した写真の一覧・写真の更新日時)。消しても記録は消えず、次の確認で作り直す */
+  const cache = {
+    get: (key) => idb('cache', 'readonly', (st) => st.get(key)),
+    set: (key, value) => idb('cache', 'readwrite', (st) => st.put(value, key)),
+    del: (key) => idb('cache', 'readwrite', (st) => st.delete(key)),
+    all: () => idb('cache', 'readonly', (st) => st.getAll()),
+    clear: () => idb('cache', 'readwrite', (st) => st.clear()),
   };
 
   /* ブラウザの中に置く保存先 */
@@ -163,6 +173,6 @@
 
   const supported = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 
-  const api = { meta, browserBackend, folderBackend, walkDir, ensurePermission, supported };
+  const api = { meta, cache, browserBackend, folderBackend, walkDir, ensurePermission, supported };
   root.CMStorage = api;
 })(window);

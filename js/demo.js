@@ -256,35 +256,47 @@
     CM.silent = false;
   }
 
-  /* デモの共有フォルダ。中の設定ファイルはデモの設定で、アプリ名だけ変えてある(読み込んだのが分かるように) */
-  const sharedRoot = {
-    kind: 'directory',
-    name: 'デモのツールのフォルダ',
-    async *entries() { yield ['camera-monitor-settings.json', await this.getFileHandle('camera-monitor-settings.json')]; },
-    async getFileHandle(name) {
-      if (name !== 'camera-monitor-settings.json') throw notFound();
-      if (sharedText === null) {
-        const s = demoSettings();
-        s.appName = 'カメラ監視(デモ・共有の設定)';
-        sharedText = JSON.stringify(s, null, 2);
-      }
-      return {
-        kind: 'file', name: name,
-        getFile: async () => new File([sharedText], name, { type: 'application/json', lastModified: sharedTime }),
-        // デモでは、書いた内容はページの中だけに残る(閉じると元に戻る)
-        createWritable: async () => {
-          const parts = [];
-          return {
-            write: async (b) => { parts.push(typeof b === 'string' ? b : await b.text()); },
-            close: async () => { sharedText = parts.join(''); sharedTime = Date.now(); },
-          };
-        },
-      };
-    },
-    async getDirectoryHandle() { throw notFound(); },
-  };
-  let sharedText = null;
-  let sharedTime = Date.now() - 3600000;
+  /* デモのツールのフォルダ(ページの中だけにある)。最初の設定ファイルはデモの設定で、アプリ名だけ変えてある(読み込んだのが分かるように)。
+   * 書いた内容はページの中だけに残る(閉じると元に戻る)。カメラごとの設定ファイルを置く cameras フォルダも作れる */
+  function memDir(name) {
+    const files = new Map();
+    const dirs = new Map();
+    const fileHandle = (n) => ({
+      kind: 'file', name: n,
+      getFile: async () => { const v = files.get(n); if (!v) throw notFound(); return new File([v.text], n, { type: 'application/json', lastModified: v.time }); },
+      createWritable: async () => {
+        const parts = [];
+        return {
+          write: async (b) => { parts.push(typeof b === 'string' ? b : await b.text()); },
+          close: async () => { files.set(n, { text: parts.join(''), time: Date.now() }); },
+        };
+      },
+    });
+    const d = {
+      kind: 'directory', name: name, files: files,
+      async *entries() { for (const k of dirs.keys()) yield [k, dirs.get(k)]; for (const k of files.keys()) yield [k, fileHandle(k)]; },
+      async getFileHandle(n, o) { if (!files.has(n)) { if (!(o && o.create)) throw notFound(); files.set(n, { text: '', time: Date.now() }); } return fileHandle(n); },
+      async getDirectoryHandle(n, o) { if (!dirs.has(n)) { if (!(o && o.create)) throw notFound(); dirs.set(n, memDir(n)); } return dirs.get(n); },
+      async removeEntry(n) { files.delete(n); dirs.delete(n); },
+    };
+    return d;
+  }
+  const sharedRoot = memDir('デモのツールのフォルダ');
+  {
+    // 最初の設定ファイルは、はじめて開いたときに作る(デモの設定を作る準備ができてから)
+    let seeded = false;
+    const seed = () => {
+      if (seeded) return;
+      seeded = true;
+      const s = demoSettings();
+      s.appName = 'カメラ監視(デモ・共有の設定)';
+      sharedRoot.files.set('camera-monitor-settings.json', { text: JSON.stringify(s, null, 2), time: Date.now() - 3600000 });
+    };
+    const gf = sharedRoot.getFileHandle;
+    const en = sharedRoot.entries;
+    sharedRoot.getFileHandle = function (n, o) { seed(); return gf.call(this, n, o); };
+    sharedRoot.entries = function () { seed(); return en.call(this); };
+  }
 
   root.CMDemo = { active, start, sourceRoot, sharedRoot, clock: DemoClock, ledColors: { on: LEDS.map((l) => l.color), off: LED_OFF } };
 })(window);

@@ -575,3 +575,27 @@ table.area-tbl tr[data-lid] { cursor: default; }
 table.area-tbl tr[data-lid]:hover td { background: var(--blue-soft); }
 table.area-tbl tr.chg td { background: rgba(255,210,63,.14); }
 .area-tbl .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* 定期撮影の写真の上には何も見せない(場所を知るための層だけ置く) */
+.ovl.nodraw, .ovl.nodraw * { visibility: hidden !important; pointer-events: none !important; }
+table.area-tbl tr[data-lid] { cursor: pointer; }
+table.area-tbl tr.sel td { background: var(--blue-soft); font-weight: 600; }
+
+/* 写真を替えても、画面やパネルの大きさ・場所は変えない(写真は決まった枠の中に収める) */
+.shoot-top { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); height: clamp(420px, 58vh, 760px); }
+.shoot-top > * { min-height: 0; min-width: 0; overflow: hidden; }
+.shoot-top .main-col { height: 100%; }
+.shoot-top .main-row { flex: 1 1 0; min-height: 0; }
+.shoot-top .main-col .mainimg, .shoot-top .main-row .mainimg { flex: 1 1 0; min-height: 0; height: auto; }
+.shoot-top .area-side { height: 100%; }
+.shoot-top .thumbs-panel { overflow: auto; }
+.main-bar { flex-wrap: nowrap; flex: 0 0 auto; height: 44px; overflow: hidden; white-space: nowrap; }
+.shoot-mid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.shoot-mid.three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); }
+.split { grid-template-columns: minmax(0, 1fr) 420px; }
+.compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.compare .cmp-col { min-width: 0; }
+.compare .cmp-col .area-side { height: 190px; overflow: auto; }
+.modal.fixed-modal { width: min(1100px, 96vw); height: 92vh; max-height: 92vh; }
+
+.detail-img img, .mainimg img { max-width: 100%; max-height: 100%; }

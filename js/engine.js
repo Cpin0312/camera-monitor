@@ -95,6 +95,7 @@
       // 設定を変えたら設定ファイルに書くので、書き込みの許可も要る(切れていたら「許可する」で取り直す)
       CM.needSharedPermission = !CM.sharedOk || !(await ST.ensurePermission(sh, 'readwrite', false));
       if (CM.sharedOk) await CM.loadShared(false);
+      await CM.splitSharedIfOld();
     }
     await CM.migrateLegacy();
     if (CM.backend) await CM.loadAll();
@@ -130,6 +131,7 @@
       CM.needSharedPermission = false;
       if (CM.sharedOk) await CM.loadShared(false);
       if (CM.sharedOk && CM.sharedDiffers()) await CM.syncShared({}).catch((e) => console.error(e));
+      await CM.splitSharedIfOld();
       await CM.migrateLegacy();
     }
     CM.emit('change');
@@ -137,7 +139,7 @@
   };
 
   /* ---------- 設定ファイル ----------
-   * 設定は、ツールのHTMLと同じフォルダ(ツールのフォルダ)の設定ファイル1つだけに置く。PCの中には控えを置かない。
+   * 設定は、ツールのHTMLと同じフォルダ(ツールのフォルダ)の設定ファイル(全体のファイル+カメラごとのファイル)だけに置く。PCの中には控えを置かない。
    * 起動のたびと決まった間隔で読む。設定ファイルが新しくなったら(または初めて読んだら)、その内容を画面の設定にする。
    * ツールのフォルダを選んだときにファイルがなければ、このPCの今の設定で作る。
    * このPCで設定を変えたら、設定ファイルにも書く。書く前に読み直し、ほかのPCが先に書き換えていたら上書きしない。
@@ -176,6 +178,7 @@
       const w = await CM.syncShared({ prompt: true });
       if (w === 'created') res = 'created';
     }
+    await CM.splitSharedIfOld();
     await CM.migrateLegacy();
     CM.emit('change');
     return res;
@@ -229,35 +232,85 @@
     CM.emit('change');
   };
 
+  /* ---------- 設定ファイルの形 ----------
+   * camera-monitor-settings.json … 全体の設定と、カメラの並び(カメラごとのファイルの名前)
+   * cameras/<カメラのID>.json   … カメラ1台ぶんの設定(写真のフォルダのパス、監視範囲、アラートなど)
+   * 前の版の形(1つのファイルにカメラも全部入っている)も読める。書ける場所なら、読んだあとに自動でこの形に分ける
+   * (分ける前のファイルは camera-monitor-settings.v1-backup.json として一度だけ残す)。 */
+  CM.CAM_DIR = 'cameras';
+  CM.SHARED_BACKUP = 'camera-monitor-settings.v1-backup.json';
+  const camFileName = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_') + '.json';
+  CM.camFilePath = (id) => CM.CAM_DIR + '/' + camFileName(id);
+  const fileStamp = (f) => f.lastModified + ':' + f.size;
+
+  /* 設定ファイル(とカメラごとのファイル)を全部読んで、ひとつの設定にまとめる。
+   * 返す値: { obj, split, stamp, fileTime, parts:{ main:{stamp,text}, cams:{id:{stamp,text}} } }
+   * 全体のファイルがなければ NotFoundError、カメラのファイルがなければ、その名前を入れた Error を投げる */
+  async function readSharedSet(h) {
+    const mf = await (await h.getFileHandle(CM.SHARED_FILE)).getFile();
+    const mainText = await mf.text();
+    let obj;
+    try { obj = JSON.parse(mainText); } catch (e) { throw new Error('この設定ファイルの形が違います'); }
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.cameras)) throw new Error('この設定ファイルの形が違います');
+    const parts = { main: { stamp: fileStamp(mf), text: mainText }, cams: {} };
+    let fileTime = mf.lastModified;
+    const split = obj.format === 2;
+    if (split) {
+      let dir = null;
+      try { dir = await h.getDirectoryHandle(CM.CAM_DIR); } catch (e) { dir = null; }
+      const cams = [];
+      for (const ent of obj.cameras) {
+        const id = ent && ent.id;
+        if (!id) continue;
+        const name = camFileName(id);
+        let f = null;
+        try { if (dir) f = await (await dir.getFileHandle(name)).getFile(); } catch (e) { f = null; }
+        if (!f) throw new Error('カメラの設定ファイル ' + CM.CAM_DIR + '/' + name + ' がありません');
+        const t = await f.text();
+        let c;
+        try { c = JSON.parse(t); } catch (e) { throw new Error('カメラの設定ファイル ' + CM.CAM_DIR + '/' + name + ' の形が違います'); }
+        if (!c || typeof c !== 'object') throw new Error('カメラの設定ファイル ' + CM.CAM_DIR + '/' + name + ' の形が違います');
+        c.id = id; // IDは並びのほうに合わせる
+        cams.push(c);
+        parts.cams[id] = { stamp: fileStamp(f), text: t };
+        fileTime = Math.max(fileTime, f.lastModified);
+      }
+      obj = Object.assign({}, obj, { cameras: cams });
+    }
+    delete obj.format;
+    const stamp = 'm=' + parts.main.stamp + Object.keys(parts.cams).map((id) => ';' + id + '=' + parts.cams[id].stamp).join('');
+    return { obj, split, stamp, fileTime, parts };
+  }
+
+  /* 今の設定を、書くファイルの中身に分ける */
+  function splitSettings(st) {
+    const n = S.normalize(st);
+    const main = Object.assign({ format: 2 }, n, { cameras: n.cameras.map((c) => ({ id: c.id, file: CM.camFilePath(c.id) })) });
+    const cams = {};
+    n.cameras.forEach((c) => { cams[c.id] = JSON.stringify(c, null, 2); });
+    return { main: JSON.stringify(main, null, 2), cams, order: n.cameras.map((c) => c.id) };
+  }
+
   /* 設定ファイルを読む。force なら、前に読んだときと同じファイルでもこのPCの設定にする。
    * 返す値: 'applied'(反映した) / 'same'(変わっていない) / 'missing'(ファイルがない) / 'error'(読めない) / null(共有を使っていない) */
   CM.loadShared = async function (force) {
     if (!CM.sharedRoot || !CM.sharedOk) return null;
     CM.shared.readAt = Date.now();
-    let file;
+    let set;
     try {
-      const fh = await CM.sharedRoot.getFileHandle(CM.SHARED_FILE);
-      file = await fh.getFile();
+      set = await readSharedSet(CM.sharedRoot);
     } catch (e) {
       CM.shared.status = e && e.name === 'NotFoundError' ? 'missing' : 'error';
-      if (CM.shared.status === 'missing') { CM.shared.settings = null; CM.shared.fileTime = null; }
+      if (CM.shared.status === 'missing') { CM.shared.settings = null; CM.shared.fileTime = null; CM.shared.parts = null; CM.shared.split = false; }
       CM.shared.error = CM.shared.status === 'missing' ? null : (e && e.message) || String(e);
       CM.emit('change');
       return CM.shared.status;
     }
-    const stamp = file.lastModified + ':' + file.size;
-    let obj;
-    try {
-      obj = JSON.parse(await file.text());
-      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.cameras)) throw new Error('この設定ファイルの形が違います');
-    } catch (e) {
-      CM.shared.status = 'error';
-      CM.shared.error = e.message;
-      CM.emit('change');
-      return 'error';
-    }
-    CM.shared.settings = S.normalize(obj);
-    CM.shared.fileTime = file.lastModified;
+    const stamp = set.stamp;
+    CM.shared.settings = S.normalize(set.obj);
+    CM.shared.fileTime = set.fileTime;
+    CM.shared.parts = set.parts;
+    CM.shared.split = set.split;
     CM.shared.error = null;
     if (!CM.shared.loaded) {
       // 起動してはじめて読めた。設定はこのファイルにしかないので、そのまま画面の設定にする
@@ -281,12 +334,21 @@
     if (changed) await CM.applySettings(CM.shared.settings);
     CM.shared.status = 'applied';
     if (changed) CM.emit('info', lost ? 'ほかのPCが設定ファイルを先に変えていたので、そちらにそろえました。このPCで変えた分は入っていないので、必要ならもう一度変えてください。'
-      : first || force ? '設定ファイルを読み込みました。' : '設定ファイルが新しくなったので、このPCの設定に反映しました(' + U.fmtDateTime(file.lastModified) + ' のファイル)。');
+      : first || force ? '設定ファイルを読み込みました。' : '設定ファイルが新しくなったので、このPCの設定に反映しました(' + U.fmtDateTime(set.fileTime) + ' のファイル)。');
     CM.emit('change');
     return 'applied';
   };
 
-  /* ツールのフォルダの設定ファイルに、このPCの今の設定を書く。
+  /* 前の版の形(1つのファイル)なら、書ける場所のときだけカメラごとのファイルに分ける */
+  CM.splitSharedIfOld = async function () {
+    if (!CM.sharedRoot || !CM.sharedOk || CM.needSharedPermission) return null;
+    if (!CM.shared.loaded || CM.shared.split || CM.shared.status === 'error' || CM.shared.status === 'missing') return null;
+    const r = await CM.syncShared({}).catch((e) => { console.error(e); return 'error'; });
+    if (r === 'written') CM.emit('info', '設定ファイルをカメラごとに分けました(' + CM.CAM_DIR + ' フォルダ)。分ける前のファイルは ' + CM.SHARED_BACKUP + ' に残してあります。');
+    return r;
+  };
+
+  /* ツールのフォルダの設定ファイルに、このPCの今の設定を書く。変わったファイルだけ書く。
    * opts.prompt: 書き込みの許可をその場で求める(ボタンを押したときだけ)
    * opts.force: ほかのPCが先に書き換えていても上書きする(「設定ファイルに書き込む」を押したとき)
    * 返す値: 'created' / 'written' / 'same'(同じなので書かない) / 'conflict'(ほかのPCが先に変えた) / 'noperm' / 'error' / null(共有を使っていない・読めていない) */
@@ -296,38 +358,90 @@
     if (!h || !CM.sharedOk) return null;
     if (CM.shared.status === 'error' && !opts.force) return null; // 読めないファイルを勝手に上書きしない
     if (!CM.shared.settings && CM.shared.status !== 'missing') return null; // まだ読んでいない
-    if (!opts.force && CM.shared.settings && !CM.sharedDiffers()) return 'same';
+    if (!opts.force && CM.shared.settings && CM.shared.split && !CM.sharedDiffers()) return 'same';
     const fail = (msg) => { CM.shared.writeError = msg; CM.emit('change'); };
     if (!(await ST.ensurePermission(h, 'readwrite', !!opts.prompt))) {
       fail('このPCには、ツールのフォルダ「' + h.name + '」に書き込む許可がありません。');
       return 'noperm';
     }
+    const want = splitSettings(CM.settings);
+    const parts = (CM.shared.split && CM.shared.parts) || { main: (CM.shared.parts && CM.shared.parts.main) || null, cams: {} };
+    const oldIds = Object.keys(parts.cams);
+    // 書くファイル(中身が変わったものだけ)と、消すファイル(カメラを消した)
+    const camWrites = want.order.filter((id) => !parts.cams[id] || parts.cams[id].text !== want.cams[id]);
+    const camRemoves = oldIds.filter((id) => !want.cams[id]);
+    const mainWrite = !parts.main || !CM.shared.split || parts.main.text !== want.main;
+    if (!opts.force && !mainWrite && !camWrites.length && !camRemoves.length) return 'same';
+
     // 書く前に読み直す。前にこのPCが読んだときから変わっていたら、ほかのPCの変更なので消さない
-    let cur = null;
+    let mainCur = null;
     try {
-      const f = await (await h.getFileHandle(CM.SHARED_FILE)).getFile();
-      cur = f.lastModified + ':' + f.size;
+      mainCur = fileStamp(await (await h.getFileHandle(CM.SHARED_FILE)).getFile());
     } catch (e) {
       if (!e || e.name !== 'NotFoundError') { fail('設定ファイルを読み直せませんでした(' + ((e && e.message) || e) + ')。'); return 'error'; }
     }
-    if (!opts.force && cur && cur !== localStorage.getItem(stampKey())) {
-      CM.shared.conflict = true;
-      CM.emit('change');
-      return 'conflict';
+    let dir = null;
+    try { dir = await h.getDirectoryHandle(CM.CAM_DIR); } catch (e) { dir = null; }
+    const camCur = async (id) => {
+      if (!dir) return null;
+      try { return fileStamp(await (await dir.getFileHandle(camFileName(id))).getFile()); } catch (e) { return null; }
+    };
+    if (!opts.force) {
+      let clash = false;
+      const mainKnown = parts.main ? parts.main.stamp : null;
+      if (mainCur !== mainKnown) {
+        // 全体のファイルをほかのPCが変えた。全体を書くなら衝突。カメラだけ書くなら、そのカメラがまだ並びにあるかを見る
+        if (mainWrite) clash = true;
+        else {
+          try {
+            const now = await readSharedSet(h);
+            const ids = now.obj.cameras.map((c) => c.id);
+            if (camWrites.concat(camRemoves).some((id) => ids.indexOf(id) < 0 && want.cams[id])) clash = true;
+          } catch (e) { clash = true; }
+        }
+      }
+      // 前の版の形から分けるときは、全体のファイルだけが正しい(残っているカメラのファイルは古いので書き直す)
+      for (const id of CM.shared.split ? camWrites.concat(camRemoves) : []) {
+        if (clash) break;
+        const known = parts.cams[id] ? parts.cams[id].stamp : null;
+        if ((await camCur(id)) !== known) clash = true;
+      }
+      if (clash) {
+        CM.shared.conflict = true;
+        CM.emit('change');
+        return 'conflict';
+      }
     }
-    try {
-      const fh = await h.getFileHandle(CM.SHARED_FILE, { create: true });
+    const writeFile = async (d, name, text) => {
+      const fh = await d.getFileHandle(name, { create: true });
       const w = await fh.createWritable();
-      await w.write(new Blob([CM.sharedExportText()], { type: 'application/json' }));
+      await w.write(new Blob([text], { type: 'application/json' }));
       await w.close();
+    };
+    try {
+      // 前の版の形から分けるときは、分ける前のファイルを一度だけ残す
+      if (mainCur && !CM.shared.split && parts.main && parts.main.text) {
+        let has = false;
+        try { await h.getFileHandle(CM.SHARED_BACKUP); has = true; } catch (e) { has = false; }
+        if (!has) await writeFile(h, CM.SHARED_BACKUP, parts.main.text);
+      }
+      const ids = opts.force ? want.order : camWrites;
+      if (ids.length) {
+        if (!dir) dir = await h.getDirectoryHandle(CM.CAM_DIR, { create: true });
+        for (const id of ids) await writeFile(dir, camFileName(id), want.cams[id]);
+      }
+      if (mainWrite || opts.force) await writeFile(h, CM.SHARED_FILE, want.main);
+      if (dir) for (const id of camRemoves) { try { await dir.removeEntry(camFileName(id)); } catch (e) { /* もうない */ } }
     } catch (e) {
       fail('ツールのフォルダ「' + h.name + '」に設定ファイルを書き込めませんでした(' + ((e && e.message) || e) + ')。フォルダが読み取り専用の可能性があります。');
+      // 途中まで書いたものは、このPCが書いたものなので、次に書くときに衝突にしない
+      try { const now = await readSharedSet(h); localStorage.setItem(stampKey(), now.stamp); CM.shared.parts = now.parts; CM.shared.split = now.split; } catch (e2) { /* 読めない */ }
       return 'error';
     }
     CM.shared.writeError = null;
     CM.shared.conflict = false;
     await CM.loadShared(true);
-    return cur ? 'written' : 'created';
+    return mainCur ? 'written' : 'created';
   };
 
   /* ボタンから書く。overwrite が偽なら、もうファイルがあるときは書かずに読む。書けなければ理由を投げる */
@@ -532,7 +646,7 @@
     await saveCamDirs();
     const r = CM.runtime(camId);
     r.nextDue = null;
-    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; delete CM.seen[camId]; } // 別のフォルダになったら、最新の1枚から始める
+    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; await CM.forgetCache(camId); } // 別のフォルダになったら、最新の1枚から始める
     CM.emit('change');
   };
   CM.forgetCamFolder = async function (camId) {
@@ -616,7 +730,7 @@
     const out = [];
     for (let i = 0; i < list.length; i += 32) {
       const part = await Promise.all(list.slice(i, i + 32).map(async (x) => {
-        try { const file = await x.handle.getFile(); return { name: x.name, lastModified: file.lastModified, file: file }; } catch (e) { return null; }
+        try { const file = await x.handle.getFile(); return { name: x.name, lastModified: file.lastModified, file: file, handle: x.handle }; } catch (e) { return null; }
       }));
       part.forEach((p) => { if (p) out.push(p); });
     }
@@ -625,10 +739,19 @@
 
   /* フォルダの写真から、更新日時がいちばん新しい1枚を選ぶ */
   async function pickFromFolder(cam) {
-    const dir = await cameraDir(cam);
-    const metas = await withFiles(await imageHandles(dir));
+    const metas = await listFolder(cam, { fast: true });
     const best = U.pickImage(metas);
-    return best ? best.file : null;
+    if (!best) return null;
+    return fileOf(best.file);
+  }
+  /* 一覧の1枚の中身を読む(キャッシュの更新日時で並べた写真は、まだ読んでいない) */
+  async function fileOf(m) {
+    if (!m.file && m.handle) {
+      const f = await m.handle.getFile();
+      m.file = f;
+      if (f.lastModified !== m.lastModified) m.lastModified = f.lastModified;
+    }
+    return { name: m.name, lastModified: m.lastModified, file: m.file };
   }
   CM.pickFromFolder = pickFromFolder;
 
@@ -800,8 +923,9 @@
     const raised = [];
     try {
       let picked = null;
-      if (given) picked = given.file;
-      else try {
+      if (given) {
+        try { picked = await fileOf(given.file); } catch (e) { rec.result = 'fail'; rec.reason = S.FAIL_REASONS.folder; }
+      } else try {
         picked = await pickFromFolder(cam);
       } catch (e) {
         rec.result = 'fail';
@@ -879,12 +1003,13 @@
           }
         }
         if (!late) r.lastFile = { name: picked.name, lastModified: picked.lastModified };
-        if (CM.seen[cam.id]) CM.seen[cam.id].add(seenKey(picked.name, picked.lastModified));
+        if (CM.seen[cam.id]) { CM.seen[cam.id].add(seenKey(picked.name, picked.lastModified)); saveSeenSoon(cam.id); }
         if (rec.alertTypes.length) rec.result = 'alert';
       }
 
       const day = U.ymd(new Date(rec.taken));
       const arr = await CM.loadDay(day);
+      if (rec.file) markDirty(cam.id, day);
       arr.push(rec);
       if (given && given.dirty) given.dirty.add(day); // 取り込みでは、まとめて書く
       else await saveDay(day);
@@ -925,9 +1050,26 @@
 
   /* ---------- 閉じていた間・遅れていた間の写真をさかのぼって調べる ---------- */
   /* フォルダの写真を、古い順に並べて返す。key は並べる基準の時刻 */
-  async function listFolder(cam) {
+  /* opts.fast: 前に読んだ写真は、このPCのキャッシュの更新日時を使い、読み直さない(新しい名前の写真だけ読む) */
+  async function listFolder(cam, opts) {
     const dir = await cameraDir(cam);
-    const out = (await withFiles(await imageHandles(dir))).map((m) => Object.assign(m, { key: m.lastModified }));
+    const hs = await imageHandles(dir);
+    const fc = opts && opts.fast ? await fileCacheFor(cam.id) : null;
+    const out = [];
+    const todo = [];
+    for (const h of hs) {
+      const lm = fc ? fc.get(h.name) : undefined;
+      if (lm != null) out.push({ name: h.name, lastModified: lm, handle: h.handle });
+      else todo.push(h);
+    }
+    const got = await withFiles(todo);
+    out.push(...got);
+    CM.cacheStats.read += got.length;
+    CM.cacheStats.reused += out.length - got.length;
+    const m = new Map();
+    out.forEach((x) => m.set(x.name, x.lastModified));
+    if (CM.camera(cam.id)) setFileCache(cam.id, m);
+    out.forEach((x) => { x.key = x.lastModified; });
     return out.sort((a, b) => a.key - b.key || (a.name < b.name ? -1 : 1));
   }
 
@@ -948,18 +1090,133 @@
   /* ---------- もう記録した写真の一覧(カメラごと) ----------
    * 写真の場所と更新日時の組で覚える。日付が古くても、まだ記録していない写真は新しく入った写真として扱う。
    * 記録から一度だけ作り、そのあとは記録するたびに足す */
+  /* ---------- このPCのキャッシュ ----------
+   * 開くたび・数秒ごとの読み直しのたびに、全部の写真と全部の記録を読み直さないために、このPCのブラウザに覚える。
+   * ・記録した写真の一覧(seen): 記録を足した日には「まだ書いていない」印を付け、開いたときはその日だけ読み直す
+   * ・写真の更新日時(files): 前に読んだ名前の写真は読み直さず、新しい名前の写真だけ読む
+   * 写真のフォルダには何も書かない。消しても記録は消えず、次の確認で作り直す。デモでは覚えない */
+  const CACHE_V = 1;
+  CM.cacheStats = { read: 0, reused: 0, seenHit: 0 };
+  CM.fileCache = {};
+  const cacheTimers = {};
+  const cacheOn = () => !!(ST.cache && CM.backend && !(root.CMDemo && root.CMDemo.active));
+  const cacheId = (kind, camId) => kind + ':' + CM.backend.kind + ':' + (CM.backend.handle ? CM.backend.handle.name : '') + ':' + camId;
+  async function cacheGet(kind, camId) {
+    if (!cacheOn()) return null;
+    try {
+      const v = await ST.cache.get(cacheId(kind, camId));
+      return v && v.v === CACHE_V ? v : null;
+    } catch (e) { return null; }
+  }
+  const DIRTY_KEY = 'cm.cacheDirty';
+  function dirtyAll() { try { return JSON.parse(localStorage.getItem(DIRTY_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function dirtyDays(camId) { return dirtyAll()[camId] || {}; }
+  function markDirty(camId, day) {
+    if (!cacheOn()) return;
+    const all = dirtyAll();
+    (all[camId] = all[camId] || {})[day] = Date.now();
+    try { localStorage.setItem(DIRTY_KEY, JSON.stringify(all)); } catch (e) { /* 入らなければ次に開いたとき全部読む */ }
+  }
+  function soon(key, fn) {
+    if (!cacheOn()) return;
+    if (cacheTimers[key]) return; // 書く予定があれば待たせない(5秒ごとの確認で先延ばしにしない)
+    cacheTimers[key] = setTimeout(() => { delete cacheTimers[key]; fn().catch((e) => console.warn('キャッシュに書けません', e)); }, 2000);
+  }
+  function saveSeenSoon(camId) { soon('seen:' + camId, () => saveSeen(camId)); }
+  async function saveSeen(camId) {
+    const set = CM.seen[camId];
+    if (!set || !cacheOn() || !CM.camera(camId)) return;
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')); } catch (e) { return; }
+    const at = Date.now();
+    const keys = Array.from(set);
+    await ST.cache.set(cacheId('seen', camId), { v: CACHE_V, camId: camId, kind: 'seen', at: at, days: days, keys: keys });
+    // 書いたところまでの印を外す(書いている間に付いた印は残す)
+    const all = dirtyAll();
+    const mine = all[camId] || {};
+    Object.keys(mine).forEach((d) => { if (mine[d] <= at) delete mine[d]; });
+    if (Object.keys(mine).length) all[camId] = mine; else delete all[camId];
+    try { localStorage.setItem(DIRTY_KEY, JSON.stringify(all)); } catch (e) { /* 次に開いたとき読み直す */ }
+  }
+  async function fileCacheFor(camId) {
+    if (CM.fileCache[camId]) return CM.fileCache[camId];
+    const c = await cacheGet('files', camId);
+    const m = new Map(c && Array.isArray(c.names) ? c.names : []);
+    CM.fileCache[camId] = m;
+    return m;
+  }
+  function setFileCache(camId, m) {
+    CM.fileCache[camId] = m;
+    soon('files:' + camId, async () => {
+      const cur = CM.fileCache[camId];
+      if (!cur || !CM.camera(camId)) return;
+      await ST.cache.set(cacheId('files', camId), { v: CACHE_V, camId: camId, kind: 'files', at: Date.now(), names: Array.from(cur.entries()) });
+    });
+  }
+  /* カメラ1台ぶんのキャッシュを忘れる(フォルダを替えた・カメラを消した) */
+  CM.forgetCache = async function (camId) {
+    delete CM.seen[camId];
+    delete CM.fileCache[camId];
+    ['seen:', 'files:'].forEach((k) => { clearTimeout(cacheTimers[k + camId]); delete cacheTimers[k + camId]; });
+    const all = dirtyAll(); delete all[camId];
+    try { localStorage.setItem(DIRTY_KEY, JSON.stringify(all)); } catch (e) { /* よい */ }
+    if (cacheOn()) { try { await ST.cache.del(cacheId('seen', camId)); await ST.cache.del(cacheId('files', camId)); } catch (e) { /* よい */ } }
+  };
+  /* このPCのキャッシュを全部消す(設定の「キャッシュを消す」と初期化) */
+  CM.clearCache = async function () {
+    CM.seen = {};
+    CM.fileCache = {};
+    Object.keys(cacheTimers).forEach((k) => { clearTimeout(cacheTimers[k]); delete cacheTimers[k]; });
+    try { localStorage.removeItem(DIRTY_KEY); } catch (e) { /* よい */ }
+    if (ST.cache) { try { await ST.cache.clear(); } catch (e) { /* 開けないときは何もない */ } }
+    CM.emit('change');
+  };
+  /* 今のキャッシュの中身(設定タブに出す) */
+  CM.cacheInfo = async function () {
+    const out = { cams: 0, photos: 0, records: 0, on: cacheOn() };
+    if (!ST.cache) return out;
+    let all = [];
+    try { all = await ST.cache.all(); } catch (e) { all = []; }
+    const cams = new Set();
+    for (const v of all || []) {
+      if (!v || v.v !== CACHE_V) continue;
+      cams.add(v.camId);
+      if (v.kind === 'files') out.photos += (v.names || []).length;
+      if (v.kind === 'seen') out.records += (v.keys || []).length;
+    }
+    out.cams = cams.size;
+    return out;
+  };
+  /* 閉じる前に、書きかけのキャッシュを書く(書けなくても、印のある日を次に読み直す) */
+  if (root.addEventListener) root.addEventListener('pagehide', () => {
+    Object.keys(cacheTimers).forEach((k) => { clearTimeout(cacheTimers[k]); delete cacheTimers[k]; });
+    Object.keys(CM.seen).forEach((id) => saveSeen(id).catch(() => {}));
+  });
+
   CM.seen = {};
   const seenKey = (name, lm) => name + '|' + lm;
   async function seenIndex(cam) {
     if (CM.seen[cam.id]) return CM.seen[cam.id];
-    const set = new Set();
     let days = [];
     try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')); } catch (e) { days = []; }
-    for (const d of days) {
+    // このPCのキャッシュがあれば、そのあとで記録した日(と開いている日)だけ読む
+    let set = null;
+    let need = days;
+    const c = await cacheGet('seen', cam.id);
+    if (c && Array.isArray(c.keys) && Array.isArray(c.days) && c.days.every((d) => days.indexOf(d) >= 0)) {
+      set = new Set(c.keys);
+      const known = new Set(c.days);
+      const dirty = dirtyDays(cam.id);
+      need = days.filter((d) => !known.has(d) || dirty[d] || CM.days.has(d));
+      CM.cacheStats.seenHit++;
+    }
+    if (!set) set = new Set();
+    for (const d of need) {
       await CM.loadDay(d);
       CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) set.add(seenKey(x.file, x.lastModified)); });
     }
     CM.seen[cam.id] = set;
+    saveSeenSoon(cam.id);
     return set;
   }
   CM.seenIndex = seenIndex;
@@ -997,13 +1254,13 @@
     const n = CM.settings.numbers;
     const max = Math.max(0, Math.floor(Number(n.catchupMax) || 0));
     const r = CM.runtime(cam.id);
-    if (!max || !cam.enabled || r.busy || r.catching || !CM.backend || !CM.camReady(cam)) return null;
+    if (!max || !cam.enabled || r.busy || r.catching || r.checking || !CM.backend || !CM.camReady(cam)) return null;
     r.catching = true;
     try {
       const last = await lastRecorded(cam);
       if (!last) return null; // まだ1枚も記録していないカメラは、今からふつうに始める
       let metas;
-      try { metas = await listFolder(cam); } catch (e) { return null; }
+      try { metas = await listFolder(cam, { fast: true }); } catch (e) { return null; }
       // まだ記録していない写真を全部(日付が古くても、あとから入った写真も)
       let list = await unseenFiles(cam, metas);
       const found = list.length;
@@ -1025,20 +1282,32 @@
   /* opts.onlyNew: 画面の読み直し(数秒ごと)。増えた写真があるときだけ記録し、「新しい写真なし」や取得失敗は記録しない */
   CM.check = async function (cam, planned, opts) {
     const r = CM.runtime(cam.id);
-    if (r.busy || r.catching || !CM.backend) return null;
+    // 同じカメラの確認が重ならないようにする(数秒ごとの読み直しと、カメラを足した直後の取り込みなど)
+    if (r.busy || r.catching || r.checking || !CM.backend) return null;
+    r.checking = true;
+    try { return await checkOne(cam, planned, opts); } finally { r.checking = false; }
+  };
+  async function checkOne(cam, planned, opts) {
+    const r = CM.runtime(cam.id);
     const onlyNew = !!(opts && opts.onlyNew);
     let last = r.lastFile;
     if (!last) {
       last = await lastRecorded(cam);
-      if (!last && onlyNew) return null; // 取り込みは、ふだんの見回りで始める
+      // まだ1枚も記録していない(足したばかり・記録を初期化した)ときは、数秒ごとの読み直しでも取り込みを始める
       // まだ1枚も記録していないカメラ(足したばかり・このPCではじめてフォルダを選んだ)は、フォルダにある写真を古い順に全部記録する
+      if (!last && onlyNew) {
+        let n = 0;
+        try { n = (await listFolder(cam, { fast: true })).length; } catch (e) { n = 0; }
+        if (!n) return null; // 写真がない・開けないときは、読み直しでは何も記録しない
+      }
       if (!last) return CM.importFolder(cam, planned);
       r.lastFile = last;
     }
     let list = null;
     try {
       // まだ記録していない写真を全部。日付が古い写真があとから入っても、ここで見つかる
-      list = await unseenFiles(cam, await listFolder(cam));
+      // ふだんは前に読んだ写真を読み直さない。「今すぐ取得」(opts.full)は全部の写真の更新日時を読み直す
+      list = await unseenFiles(cam, await listFolder(cam, { fast: !(opts && opts.full) }));
     } catch (e) { list = null; }
     // 増えていない・フォルダが開けないときは、これまでどおり最新の1枚で調べる(新しい写真なし・取得失敗の記録)
     if (!list || !list.length) {
@@ -1058,7 +1327,7 @@
     } finally { r.catching = false; }
     r.lastBatch = list.length;
     return rec;
-  };
+  }
 
   /* ---------- カメラを足したときの取り込み ----------
    * フォルダにある写真を古い順に全部、1枚ずつ記録する(写真の時刻で記録し、監視範囲も調べる)。
@@ -1103,6 +1372,7 @@
       delete CM.importing[cam.id];
     }
     r.lastBatch = prog.done;
+    try { await seenIndex(cam); } catch (e) { /* 次の確認で作る */ } // 取り込んだ写真の一覧をこのPCに覚える(次に開いたとき読み直さない)
     CM.notices = CM.notices.filter((x) => !(x.kind === 'import' && x.cameraId === cam.id));
     CM.notices.push({ id: U.uid('nt'), kind: 'import', cameraId: cam.id, name: cam.name, count: prog.done, alerts: alerts, made: batch.made, leds: (cam.leds || []).length,
       from: list[0].key, to: list[prog.done - 1] ? list[prog.done - 1].key : list[0].key, at: Date.now() });
@@ -1327,9 +1597,9 @@
       for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
       CM.days = new Map();
       CM.alerts = [];
-      CM.seen = {};
       Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, last: null }); });
     }
+    await CM.clearCache(); // 初期化では、このPCのキャッシュも消す
     if (what.settings) {
       CM.settings = S.normalize(null);
       CM.rt = {};
@@ -1354,7 +1624,10 @@
     const now = Date.now();
     if (CM.sharedRoot && CM.sharedOk && CM.backend) {
       const every = Math.max(10, Number(CM.settings.numbers.sharedReloadSec) || 60) * 1000;
-      if (!CM.shared.readAt || now - CM.shared.readAt >= every) await CM.loadShared(false).catch((e) => console.error(e));
+      if (!CM.shared.readAt || now - CM.shared.readAt >= every) {
+        await CM.loadShared(false).catch((e) => console.error(e));
+        await CM.splitSharedIfOld();
+      }
     }
     if (!CM.backend) return;
     // 前の確認からの間。裏のタブやスリープで、5秒ごとのはずが大きく空くことがある
