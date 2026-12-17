@@ -64,3 +64,17 @@ test('設定の補完', () => {
   assert.strictEqual(S.defaultSettings().numbers.recordDays, undefined, '記録の保存期間の設定はない(自動では消さない)');
   assert.strictEqual(S.normalize({ numbers: { recordDays: 30, alertDays: 10 } }).numbers.recordDays, undefined, '前の版の保存期間は読み込むと消える');
 });
+
+test('監視範囲ごとの露出', () => {
+  assert.strictEqual(S.applyEv(100, 0), 100);
+  assert.strictEqual(S.applyEv(100, 1), 200);
+  assert.strictEqual(S.applyEv(100, -1), 50);
+  assert.strictEqual(S.applyEv(200, 2), 255);
+  assert.strictEqual(S.cleanEv(5), 3);
+  assert.strictEqual(S.cleanEv('-0.44'), -0.4);
+  assert.strictEqual(S.cleanEv('x'), 0);
+  const l = S.cleanLed({ id: 'a', name: 'n', rect: { x: 0, y: 0, w: 0.1, h: 0.1 }, threshold: 100, ev: 1.25 });
+  assert.strictEqual(l.ev, 1.3);
+  assert.strictEqual(S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).ev, 0);
+  assert.strictEqual(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).ev, 0);
+});

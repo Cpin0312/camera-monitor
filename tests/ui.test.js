@@ -684,7 +684,30 @@ async function ledRun() {
     cv.onpointerdown({ clientX: 100, clientY: 30, pointerId: 1, button: 0 });
     cv.onpointermove({ clientX: 120, clientY: 45 });
     cv.onpointerup({ clientX: 120, clientY: 45 });
+    check(!!$(w, '[data-fe-ev="0"]') && /±0\.0/.test(text(w, '[data-fe-evt="0"]')), '監視範囲の確認画面にも、範囲ごとの露出のつまみがある');
     click(w, $(w, '[data-fe="ok"]'), '決定'); await sleep(400);
+  }
+  {
+    // 監視範囲ごとの露出: 明るさに 2の露出乗 を掛けて、しきい値と比べる(写真は変えない)
+    const vCell = () => +text(w, '[data-led-v="0"]');
+    const v0 = vCell();
+    const ev = $(w, '[data-led-ev="0"]');
+    check(!!ev && !!$(w, '[data-led-evn="0"]') && !!$(w, '[data-ev-tile]'), 'カメラの編集の監視範囲に、露出のつまみと数と見え方の見本がある');
+    ev.value = '1'; ev.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(50);
+    check(vCell() === Math.min(255, v0 * 2) || Math.abs(vCell() - Math.min(255, v0 * 2)) <= 1, '露出を+1にすると明るさが2倍で出る(つまみを動かすだけで): ' + v0 + '→' + vCell());
+    check(/brightness\(2\)/.test($(w, '[data-ev-tile]').style.filter) && $(w, '[data-led-evn="0"]').value === '1', '見本の明るさと数も、つまみと一緒に変わる');
+    const nb = $(w, '[data-led-evn="0"]');
+    nb.value = '-1'; nb.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(50);
+    check(Math.abs(vCell() - Math.round(v0 / 2)) <= 1 && ev.value === '-1', '数で入れても同じに変わる(-1で半分): ' + vCell());
+    change(w, nb, '0', '露出を戻す'); await sleep(100);
+    check(vCell() === v0, '露出0で元の明るさ');
+    const c5 = w.CM.camera('demo_cam5');
+    const rec = w.CM.recordsFor('demo_cam5', w.CMUtil.ymd(new Date())).filter((r) => r.file).pop();
+    const f = await w.CM.readSourceFile(c5, rec.file);
+    const m0 = await w.CM.measureLeds(f, [Object.assign({}, c5.leds[0], { ev: 0 })]);
+    const m1 = await w.CM.measureLeds(f, [Object.assign({}, c5.leds[0], { ev: 1.5 })]);
+    check(m1[0].raw === m0[0].raw && m1[0].v === Math.min(255, Math.round(m0[0].raw * Math.pow(2, 1.5))) && m1[0].ev === 1.5, '記録の判定も露出を掛けた明るさで行う: ' + m0[0].v + '→' + m1[0].v);
+    check(m1[0].on === (m1[0].v > m1[0].th), '露出を掛けた明るさをしきい値と比べる');
   }
   change(w, $(w, '[data-led-th="0"]'), '250', 'しきい値'); await sleep(100);
   check(/消灯/.test($$(w, '#ledTable tbody tr')[0].textContent), 'しきい値を上げると判定が変わる');
@@ -705,7 +728,7 @@ async function ledRun() {
       const all = JSON.parse(w.localStorage.getItem('cm.colw') || '{}');
       const key = Object.keys(all).find((k) => /^led-edit:/.test(k));
       check(t.classList.contains('colr-fixed') && parseFloat(t.querySelector('th').style.width) >= 96, '見出しの右端をドラッグすると幅が変わる: ' + t.querySelector('th').style.width);
-      check(!!key && all[key].length === 4, '変えた幅をこのPCに覚える');
+      check(!!key && all[key].length === 6, '変えた幅をこのPCに覚える');
       w.CM.emit('change'); await sleep(100);
     }
   }

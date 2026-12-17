@@ -744,8 +744,10 @@
       const d = ctx.getImageData(x, y, w, h).data;
       let sum = 0;
       for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
-      const v = Math.round(sum / (w * h));
-      return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, v: v, th: l.threshold, on: v > l.threshold };
+      const raw = Math.round(sum / (w * h));
+      const ev = S.cleanEv(l.ev);
+      const v = S.applyEv(raw, ev); // 露出を掛けた明るさで、しきい値と比べる
+      return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, raw: raw, ev: ev, v: v, th: l.threshold, on: v > l.threshold };
     });
   };
 
@@ -861,7 +863,7 @@
               if (pf) { try { r.prevLeds = toLedMap(await CM.measureLeds(pf, leds)); } catch (e) { r.prevLeds = null; } }
             }
             if (!late) prevLeds = r.prevLeds;
-            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, v: x.v, th: x.th, on: x.on }));
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
             if (prevLeds) {
               const changes = cur.filter((x) => prevLeds[x.id] !== undefined && prevLeds[x.id] !== x.on)
                 .map((x) => ({ id: x.id, name: x.name, from: prevLeds[x.id], to: x.on }));
@@ -1133,7 +1135,7 @@
           if (f) { try { cur = await CM.measureLeds(f, leds); } catch (e) { cur = null; } }
           if (!cur) { missing++; } // 写真がない記録はそのまま。比べる相手は、その前に測れた記録のまま
           else {
-            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, v: x.v, th: x.th, on: x.on }));
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
             const changes = prev ? cur.filter((x) => prev[x.id] !== undefined && prev[x.id] !== x.on)
               .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on })) : [];
             if (changes.length) { rec.ledChanges = changes; changed++; } else delete rec.ledChanges;

@@ -12,6 +12,11 @@
   const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化' };
 
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
+  const LED_EV_MIN = -3, LED_EV_MAX = 3; // 監視範囲ごとの露出(段)。明るさを 2の露出乗 倍して測る
+  function cleanEv(v) { const n = Number(v); if (!isFinite(n)) return 0; return Math.round(Math.min(LED_EV_MAX, Math.max(LED_EV_MIN, n)) * 10) / 10; }
+  /* 測った明るさ(0〜255)に露出を掛ける。写真そのものは変えず、測った数だけを変える */
+  function applyEv(raw, ev) { if (raw == null) return null; return Math.min(255, Math.max(0, Math.round(raw * Math.pow(2, cleanEv(ev))))); }
+  function evText(ev) { const e = cleanEv(ev); return (e > 0 ? '+' : e < 0 ? '−' : '±') + Math.abs(e).toFixed(1); }
 
   const FAIL_REASONS = {
     folder: 'フォルダが開けない',
@@ -120,6 +125,7 @@
       name: nextLedName(leds),
       rect: rect,
       threshold: LED_DEFAULT_THRESHOLD,
+      ev: 0,
     };
   }
 
@@ -136,6 +142,7 @@
       name: String((l && l.name) || '監視範囲').slice(0, 40),
       rect: rect,
       threshold: Math.min(255, Math.max(0, th)),
+      ev: cleanEv(l && l.ev),
     };
   }
 
@@ -184,7 +191,7 @@
     return Math.max(1, c != null ? c : (numbers && numbers.nonewCount) || 1);
   }
 
-  const api = { OLD_ALERT_NAMES, nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, nonewLimit, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, FAIL_REASONS, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

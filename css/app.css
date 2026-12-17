@@ -518,3 +518,9 @@ table.alerts-t td.act button { background: none; border-color: #5a6578; padding:
 @media (max-width: 1700px) { .tl-col .tl-seg { width: 24px; height: 24px; } .tl-cols::before { top: 12px; } .tl-col .lab { font-size: 11px; } }
 
 .banner progress { width: 160px; height: 12px; margin-left: 8px; }
+
+/* 監視範囲ごとの露出 */
+.ev-tile { width: 56px; height: 36px; border: 1px solid #3a4558; border-radius: 3px; background-repeat: no-repeat; background-color: #000; }
+.ev-cell { white-space: nowrap; }
+.ev-cell input[type=range] { width: 90px; vertical-align: middle; }
+.fe-tbl .ev-cell input[type=range] { width: 70px; }
