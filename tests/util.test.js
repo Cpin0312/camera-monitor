@@ -78,3 +78,15 @@ test('監視範囲ごとの露出', () => {
   assert.strictEqual(S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).ev, 0);
   assert.strictEqual(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).ev, 0);
 });
+
+test('見比べの違う所の枠', () => {
+  const W = 64, H = 32;
+  const a = new Uint8Array(W * H), b = new Uint8Array(W * H);
+  for (let y = 4; y < 12; y++) for (let x = 8; x < 20; x++) b[y * W + x] = 200; // 大きな違い
+  b[30 * W + 60] = 200; // 1画素だけの違い(小さすぎる)
+  const r = U.diffRegions(a, b, W, H, 25, 1);
+  assert.strictEqual(r.length, 1);
+  assert.ok(r[0].x <= 8 / W && r[0].x + r[0].w >= 20 / W && r[0].y <= 4 / H && r[0].y + r[0].h >= 12 / H);
+  assert.strictEqual(U.diffRegions(a, b, W, H, 25, 0, 8, 0.01).length, 2);
+  assert.strictEqual(U.diffRegions(a, a, W, H, 25, 0).length, 0);
+});

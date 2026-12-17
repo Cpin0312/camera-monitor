@@ -26,10 +26,11 @@
   function defaultNumbers() {
     return {
       defaultInterval: 15,   // 写真を取得する間隔の初期値(分)
-      liveReload: 5,         // ライブの読み直し間隔(秒)
+      liveReload: 5,         // 画面の読み直し間隔(秒)。ライブの写真と、定期撮影の増えた写真をこの間隔で見る
       nonewCount: 3,         // 新しい写真がないとき、何回続いたら知らせるか(フォルダが開けないときはすぐ知らせる)
       defaultSens: 10,       // アラートの感度の初期値(差の割合 %)
       pixelThreshold: 25,    // 1画素を「違う」とみなす明るさの差(0〜255)
+      compareMinPct: 0.05,   // 見比べで赤い枠を付ける違いの最小の大きさ(写真の面積に対する %)
       renotifyMin: 30,       // 同じアラートを再び知らせるまでの間(分)
       recentAlerts: 5,       // 最近のアラートの表示件数
       tickerCount: 3,        // 上の帯で順に出す最新のアラートの件数(0は出さない)

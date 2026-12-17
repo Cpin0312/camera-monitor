@@ -207,6 +207,14 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeModal(); $('#ctxRoot').innerHTML = ''; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && $('[data-recstep]') && !($('#dialogRoot') && $('#dialogRoot').children.length)) {
+      const t = e.target;
+      if (t && t.closest && t.closest('input, select, textarea, [contenteditable]')) return;
+      const b = $('[data-recstep="' + (e.key === 'ArrowLeft' ? -1 : 1) + '"]');
+      e.preventDefault();
+      if (b && !b.disabled) b.click();
+      return;
+    }
     // 定期撮影の大きい写真: ←キーで新しい写真、→キーで古い写真(左右のボタンと同じ)
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && ui.tab === 'shoot') {
       const t = e.target;
@@ -242,6 +250,7 @@
         const leds = box.dataset.leds ? JSON.parse(box.dataset.leds) : null;
         const changed = box.dataset.changed ? JSON.parse(box.dataset.changed) : null;
         if (rect || (leds && leds.length)) attachOverlay(box, img, rect, leds, changed);
+        if (box.parentElement && box.parentElement.classList.contains('detail-img')) makeViewer(box.parentElement);
       } else {
         box.innerHTML = GONE_HTML;
       }
@@ -288,6 +297,7 @@
     if (img.complete) fit();
     img.addEventListener('load', fit);
     window.addEventListener('resize', fit);
+    return layer;
   }
 
   function pct(v) { return (Math.round(v * 10000) / 100) + '%'; }
@@ -298,7 +308,8 @@
     (leds || []).forEach((l) => {
       const st = l.on == null ? 'unk' : l.on ? 'on' : 'off';
       const chg = changedIds && changedIds.indexOf(l.id) >= 0 ? ' chg' : '';
-      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" style="left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
+      const tip = l.name + (l.v != null ? ' 明るさ ' + l.v : '') + (l.on == null ? '' : l.on ? ' 点灯' : ' 消灯');
+      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" title="' + esc(tip) + '" style="left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
         '<span class="led-tag">' + esc(l.name) + (l.v != null ? ' ' + l.v : '') + '</span></div>';
     });
     return h;
@@ -428,7 +439,8 @@
       if (nt.kind === 'import') {
         out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'のフォルダにあった写真 ' + nt.count + ' 枚を、古い順に記録しました' +
           (nt.from ? '(' + U.fmtDateTime(nt.from) + '〜' + U.fmtDateTime(nt.to) + ')' : '') + '。' +
-          (nt.alerts ? '<b>アラートの条件に当たった写真が ' + nt.alerts + ' 枚ありました。</b>前からある写真なので、アラートは作らず知らせていません(撮影記録で見られます)。' : 'アラートの条件に当たった写真はありませんでした。') + '</span>' +
+          (nt.alerts ? '<b>アラートの条件に当たった写真が ' + nt.alerts + ' 枚ありました。</b>前からある写真なので、アラートは作らず知らせていません(撮影記録で見られます)。' : 'アラートの条件に当たった写真はありませんでした。') +
+          (nt.leds === 0 ? '<b>監視範囲がまだないので、点灯・消灯は調べていません。</b>カメラの編集で監視範囲を描いて保存すると、これまでの記録を検査し直せます。' : '') + '</span>' +
           '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
         continue;
       }
@@ -650,19 +662,21 @@
       '<span class="hd-meta">定期撮影:' + cam.interval + '分間隔</span>' +
       '<span class="hd-meta">最終撮影:' + (lastAt ? ymdHm(lastAt) : '-') + '</span></div>' +
       '<div class="shoot-top">' +
-      '<div class="mainimg">' + mainBox +
+      // 大きな写真の上には、写真と監視範囲の枠だけを出す(名前・明るさは枠にマウスを乗せると出る)。日時や操作は写真の下の帯に置く
+      '<div class="main-col"><div class="mainimg">' + mainBox + '</div>' +
+      '<div class="main-bar">' +
       (rec ? '<span class="stamp" data-recinfo="' + rec.id + '" title="クリックでこの写真の詳しい結果(監視範囲・前回との差)を開く  ' + esc(rec.file || '') + '">' + ymdHm(rec.taken) + '</span>' : '') +
-      // 写真にマウスを乗せたときだけ出す操作(ふだんは写真どおりの見た目)
-      '<div class="hov-acts">' +
-      '<button class="small" id="captureNow"' + (CM.camReady(cam) ? '' : ' disabled title="このPCで、このカメラの写真のフォルダを選んでください(編集から)"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
-      '<button class="small" id="togglePause">' + (cam.enabled ? ICON.pause + ' 一時停止' : ICON.play + ' 再開') + '</button>' +
-      '<button class="small" id="editCam">編集</button></div>' +
       '<button class="icon nav l" data-step="-1" title="1つ新しい写真(←キー)"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<button class="icon nav r" data-step="1" title="1つ古い写真(→キー)"' + (idx < 0 || idx >= recs.length - 1 ? ' disabled' : '') + '>' + ICON.right + '</button>' +
       (rec && rec.result !== 'fail' ? '<div class="mz" title="写真の上でマウスのホイール: 拡大・縮小 / ドラッグ: 動かす / ダブルクリック: 元の大きさ">' +
         '<button data-mz="rl" title="左に90°回す(この写真を見ている間だけ)">⟲</button><button data-mz="rr" title="右に90°回す(この写真を見ている間だけ)">⟳</button><span class="mz-sep"></span>' +
         '<button data-mz="out" title="縮小">−</button><span class="mz-v">100%</span><button data-mz="in" title="拡大">+</button><button data-mz="reset" title="写真全体を出す(向きも元に戻す)">全体</button></div>' : '') +
-      '</div>' +
+      '<span class="grow"></span>' +
+      '<div class="bar-acts">' +
+      '<button class="small" id="captureNow"' + (CM.camReady(cam) ? '' : ' disabled title="このPCで、このカメラの写真のフォルダを選んでください(編集から)"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
+      '<button class="small" id="togglePause">' + (cam.enabled ? ICON.pause + ' 一時停止' : ICON.play + ' 再開') + '</button>' +
+      '<button class="small" id="editCam">編集</button></div>' +
+      '</div></div>' +
       '<div class="panel thumbs-panel">' +
       '<div class="thumbs-head" title="この日 ' + thinned.length + '枚">' + ICON.thumbsIco + '<b>時系列(定期撮影)</b><span class="grow"></span>' +
       '<label>表示間隔<select id="thumbInterval">' + intervals.map((v) => '<option value="' + v + '"' + (v === ui.thumbInterval ? ' selected' : '') + '>' + (v === 0 ? 'すべて' : v >= 60 && v % 60 === 0 ? (v / 60) + '時間' : v + '分') + '</option>').join('') + '</select></label></div>' +
@@ -704,18 +718,21 @@
     if (!m) return;
     clampZoom(z, m.box.clientWidth, m.box.clientHeight);
     m.inner.style.transformOrigin = '0 0';
-    const w = m.box.clientWidth, h = m.box.clientHeight, deg = ui.rot.deg || 0;
+    const deg = ui.rot.deg || 0;
+    m.inner.style.transform = zoomTransform(z, deg, m.box.clientWidth, m.box.clientHeight);
+    m.box.classList.toggle('rotated', !!deg);
+    m.box.classList.toggle('zoomed', z.s > 1);
+    const v = document.querySelector('.shoot .mz-v');
+    if (v) v.textContent = Math.round(z.s * 100) + '%';
+  }
+  function zoomTransform(z, deg, w, h) {
     let t = z.s === 1 ? '' : 'translate(' + z.tx + 'px,' + z.ty + 'px) scale(' + z.s + ')';
     if (deg) {
       // 箱の真ん中で回し、横倒しのときは箱に収まるよう縮める(監視範囲の枠も一緒に回る)
       const k = deg % 180 && w && h ? Math.min(w / h, h / w) : 1;
       t += (t ? ' ' : '') + 'translate(' + w / 2 + 'px,' + h / 2 + 'px) rotate(' + deg + 'deg) scale(' + k + ') translate(' + (-w / 2) + 'px,' + (-h / 2) + 'px)';
     }
-    m.inner.style.transform = t;
-    m.box.classList.toggle('rotated', !!deg);
-    m.box.classList.toggle('zoomed', z.s > 1);
-    const v = m.box.querySelector('.mz-v');
-    if (v) v.textContent = Math.round(z.s * 100) + '%';
+    return t;
   }
   /* (px, py) は箱の中の位置。そこを動かさずに倍率を変える */
   function zoomMainAt(px, py, s) {
@@ -732,6 +749,108 @@
     zoomMainAt(m.box.clientWidth / 2, m.box.clientHeight / 2, ui.zoom.s * f);
   }
   ui.zoomMainAt = zoomMainAt;
+
+  /* ---------- どこでも同じ写真の見方(アラート・記録の詳しい画面・見比べ) ----------
+     .detail-img の写真に、定期撮影と同じ拡大・縮小(最大40倍)・移動・回転を付ける。
+     写真の下に操作の帯を出す。data-pzlink が同じ箱どうしは、拡大・位置・向きをいっしょに動かす(見比べ用) */
+  const PZ_GROUPS = {};
+  function pzState(box) {
+    const g = box.dataset.pzlink;
+    if (g) return PZ_GROUPS[g] || (PZ_GROUPS[g] = { s: 1, tx: 0, ty: 0, deg: 0 });
+    return box._pz || (box._pz = { s: 1, tx: 0, ty: 0, deg: 0 });
+  }
+  function pzBoxes(box) {
+    const g = box.dataset.pzlink;
+    return g ? $$('.detail-img.pz').filter((b) => b.dataset.pzlink === g) : [box];
+  }
+  function pzApply(box) {
+    const z = pzState(box);
+    pzBoxes(box).forEach((b) => {
+      const inner = b.querySelector(':scope > [data-file]');
+      if (!inner) return;
+      const w = b.clientWidth, h = b.clientHeight;
+      clampZoom(z, w, h);
+      inner.style.transformOrigin = '0 0';
+      inner.style.transform = zoomTransform(z, z.deg, w, h);
+      b.classList.toggle('zoomed', z.s > 1);
+      b.classList.toggle('rotated', !!z.deg);
+      const bar = b.nextElementSibling;
+      const v = bar && bar.classList.contains('pzbar') ? bar.querySelector('.mz-v') : null;
+      if (v) v.textContent = Math.round(z.s * 100) + '%';
+    });
+  }
+  function pzZoomAt(box, px, py, s) {
+    const z = pzState(box);
+    const ns = Math.min(ZOOM_MAX, Math.max(1, s));
+    z.tx = px - (px - z.tx) * ns / z.s;
+    z.ty = py - (py - z.ty) * ns / z.s;
+    z.s = ns;
+    pzApply(box);
+  }
+  function pzBarHtml() {
+    return '<div class="mz pzbar" title="写真の上でマウスのホイール: 拡大・縮小 / ドラッグ: 動かす / ダブルクリック: 元の大きさ">' +
+      '<button data-pzb="rl" title="左に90°回す(見ている間だけ)">⟲</button><button data-pzb="rr" title="右に90°回す(見ている間だけ)">⟳</button><span class="mz-sep"></span>' +
+      '<button data-pzb="out" title="縮小">−</button><span class="mz-v">100%</span><button data-pzb="in" title="拡大">+</button><button data-pzb="reset" title="写真全体を出す(向きも元に戻す)">全体</button></div>';
+  }
+  function makeViewer(box) {
+    if (box.classList.contains('pz')) return;
+    box.classList.add('pz');
+    const nx = box.nextElementSibling;
+    if (!(nx && nx.classList.contains('pzbar'))) box.insertAdjacentHTML('afterend', pzBarHtml());
+    pzApply(box);
+  }
+  function pzButton(btn) {
+    const bar = btn.closest('.pzbar');
+    const box = bar && bar.previousElementSibling;
+    if (!box || !box.classList.contains('pz')) return;
+    const z = pzState(box);
+    const k = btn.dataset.pzb;
+    if (k === 'reset') Object.assign(z, { s: 1, tx: 0, ty: 0, deg: 0 });
+    else if (k === 'rl' || k === 'rr') z.deg = ((z.deg || 0) + (k === 'rr' ? 90 : 270)) % 360;
+    else { pzZoomAt(box, box.clientWidth / 2, box.clientHeight / 2, z.s * (k === 'in' ? 1.25 : 0.8)); return; }
+    pzApply(box);
+  }
+  (function pzEvents() {
+    document.addEventListener('wheel', (e) => {
+      const box = e.target.closest && e.target.closest('.detail-img.pz');
+      if (!box) return;
+      e.preventDefault();
+      const r = box.getBoundingClientRect();
+      pzZoomAt(box, e.clientX - r.left, e.clientY - r.top, pzState(box).s * (e.deltaY < 0 ? 1.25 : 0.8));
+    }, { passive: false });
+    document.addEventListener('dblclick', (e) => {
+      const box = e.target.closest && e.target.closest('.detail-img.pz');
+      if (!box) return;
+      Object.assign(pzState(box), { s: 1, tx: 0, ty: 0 });
+      pzApply(box);
+    });
+    let pan = null;
+    document.addEventListener('pointerdown', (e) => {
+      const box = e.target.closest && e.target.closest('.detail-img.pz');
+      if (!box || pzState(box).s <= 1 || e.button > 0) return;
+      const z = pzState(box);
+      pan = { box: box, x: e.clientX, y: e.clientY, tx: z.tx, ty: z.ty };
+      box.classList.add('panning');
+      e.preventDefault();
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!pan) return;
+      const z = pzState(pan.box);
+      z.tx = pan.tx + e.clientX - pan.x;
+      z.ty = pan.ty + e.clientY - pan.y;
+      pzApply(pan.box);
+    });
+    window.addEventListener('pointerup', () => {
+      if (!pan) return;
+      pan.box.classList.remove('panning');
+      pan = null;
+    });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('.pzbar [data-pzb]');
+      if (b) { e.stopPropagation(); pzButton(b); }
+    }, true);
+  })();
+  ui.pzState = pzState;
 
   function recsSummary(recs) {
     const c = { ok: 0, alert: 0, fail: 0 };
@@ -867,13 +986,13 @@
       return '<tr class="click' + (a.id === ui.alertSel ? ' sel' : '') + '" data-alertrow="' + a.id + '"><td class="pick"><input type="checkbox" data-apick="' + a.id + '"' + (ui.alertPick.has(a.id) ? ' checked' : '') + ' title="一括更新に選ぶ" aria-label="選ぶ"></td><td>' + U.fmtDateTime(a.at) + '</td><td>' + (cam ? cam.no + ' ' + esc(cam.name) : '(削除したカメラ)') + '</td><td>' + esc(CM.typeName(a.type)) + '</td><td>' + (a.diff != null ? a.diff + '%' : esc(a.reason || '')) + '</td><td>' + stageChip(a.stageId) + '</td><td class="muted">' + esc(CM.whoText(last)) + '</td></tr>';
     }).join('');
     view.innerHTML =
-      '<div class="panel" style="margin-bottom:12px"><div class="row">' +
+      '<div class="panel alert-bar" style="margin-bottom:12px"><div class="row">' +
       '<label>期間 <input type="date" data-af="from" value="' + f.from + '"> 〜 <input type="date" data-af="to" value="' + f.to + '"></label>' +
       '<label>エリア <select data-af="area"><option value="">すべて</option>' + CM.settings.areas.map((a) => '<option value="' + a.id + '"' + (f.area === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></label>' +
       '<label>カメラ <select data-af="cam"><option value="">すべて</option>' + camOpts + '</select></label>' +
       '<label>種類 <select data-af="type"><option value="">すべて</option>' + S.ALERT_TYPES.map((t) => '<option value="' + t.id + '"' + (f.type === t.id ? ' selected' : '') + '>' + t.name + '</option>').join('') + '</select></label>' +
       '<label>状態 <select data-af="stage"><option value="">すべて</option><option value="open"' + (f.stage === 'open' ? ' selected' : '') + '>対応が終わっていないもの</option>' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (f.stage === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
-      '<span class="grow"></span><button id="alertBulk"' + (ui.alertPick.size ? '' : ' disabled') + ' title="一覧のチェックで選んだアラートの対応状況をまとめて変えます">選んだアラートを一括更新(' + ui.alertPick.size + ')</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
+      '<span class="grow"></span><span class="sel-count">チェック ' + ui.alertPick.size + '件</span><button id="alertPickClear"' + (ui.alertPick.size ? '' : ' disabled') + '>チェックをすべて外す</button><button id="alertBulk"' + (ui.alertPick.size ? '' : ' disabled') + ' title="一覧のチェックで選んだアラートの対応状況をまとめて変えます">選んだアラートを一括更新(' + ui.alertPick.size + ')</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
       '<div class="split"><div class="panel" style="padding:0;max-height:calc(100vh - 230px);overflow:auto">' +
       (list.length ? '<table class="list alist"><thead><tr><th class="pick"><input type="checkbox" id="alertPickAll" title="表示中をすべて選ぶ・外す" aria-label="すべて選ぶ"' + (shownList.length && shownList.every((a) => ui.alertPick.has(a.id)) ? ' checked' : '') + '></th><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="noimg" style="padding:30px">条件に合うアラートはありません</div>') +
@@ -929,7 +1048,7 @@
     if (!a) return '<div class="muted">左の一覧からアラートを選ぶと、ここに写真と対応の記録が出ます。</div>';
     const cam = CM.camera(a.cameraId);
     const imgBox = a.file && cam
-      ? '<div class="detail-img"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + ledAttr(a.leds, a.ledChanges) + '>読み込み中…</div></div>'
+      ? '<div class="detail-img" data-pzlink="alert-' + a.id + '"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + ledAttr(a.leds, a.ledChanges) + '>読み込み中…</div></div>'
       : '<div class="detail-img"><div class="noimg">' + (a.type === 'fail' ? '撮影失敗のため写真はありません' : '写真の記録がありません') + '</div></div>';
     const base = '';
     return '<h3>' + esc(CM.alertMessage(a)) + '</h3>' +
@@ -958,6 +1077,7 @@
       : h.order === 'cam' ? (a, b) => camNo(a) - camNo(b) || b.taken - a.taken
         : (a, b) => b.taken - a.taken);
     const items = sorted.slice(0, h.shown);
+    h.sortedList = sorted;
     const cards = h.view === 'list' ? '' : items.map((r) => {
       const cam = CM.camera(r.cameraId);
       const sel = h.sel.has(r.id);
@@ -976,21 +1096,25 @@
         '<td class="muted">' + esc(r.file || '-') + '</td></tr>';
     }).join('');
     view.innerHTML =
-      '<div class="panel" style="margin-bottom:12px"><div class="row">' +
+      '<div class="hist-bar"><div class="panel" style="margin-bottom:8px"><div class="row">' +
       '<label>カメラ <select data-hf="cam"><option value="">すべて</option>' + camOpts + '</select></label>' +
       '<label>日付 <input type="date" data-hf="from" value="' + h.from + '"> 〜 <input type="date" data-hf="to" value="' + h.to + '"></label>' +
       '<label>結果 <select data-hf="result">' + resOpts.map(([v, t]) => '<option value="' + v + '"' + (h.result === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label>並び順 <select id="histOrder">' + [['new', '新しい順'], ['old', '古い順'], ['cam', 'カメラ順']].map(([v, t]) => '<option value="' + v + '"' + (h.order === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<span class="seg" role="group" aria-label="表示のしかた"><button data-hview="cards" class="' + (h.view === 'cards' ? 'on' : '') + '">写真</button><button data-hview="list" class="' + (h.view === 'list' ? 'on' : '') + '">一覧</button></span>' +
       '<span class="grow"></span>' +
+      '<span class="sel-count">チェック ' + h.sel.size + '枚</span>' +
+      '<button id="histClear"' + (h.sel.size ? '' : ' disabled') + ' title="付けたチェックを全部外します(絞り込みで見えていないものも)">チェックをすべて外す</button>' +
       '<button id="histCompare"' + (h.sel.size === 2 ? '' : ' disabled') + ' title="2枚選ぶと押せます">選んだ2枚を見比べる</button>' +
       '<button id="histExport"' + (h.sel.size ? '' : ' disabled') + '>選んだ写真を書き出す(' + h.sel.size + ')</button>' +
       '<button id="histCsv">撮影記録をCSVで書き出す</button></div></div>' +
-      '<div class="muted" style="margin-bottom:8px">' + h.items.length + '件' + (h.items.length > h.shown ? '(新しい順に' + h.shown + '件を表示)' : '') + '。写真を押すと大きく見られます。</div>' +
+      '<div class="muted" style="padding-bottom:8px">' + h.items.length + '件' + (h.items.length > h.shown ? '(新しい順に' + h.shown + '件を表示)' : '') + '。写真を押すと大きく見られます。右クリックでチェック・見比べ・絞り込みができます。</div></div>' +
       (!items.length ? '<div class="noimg" style="padding:30px">条件に合う撮影記録はありません</div>'
         : h.view === 'list' ? '<div class="panel" style="padding:0"><table class="list hlist"><thead><tr><th></th><th>日時</th><th>カメラ</th><th>結果</th><th>アラート</th><th>監視範囲</th><th>ファイル名</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
           : '<div class="hgrid">' + cards + '</div>') +
       (h.items.length > h.shown ? '<div class="row" style="justify-content:center;margin-top:12px"><button id="histMore">もっと見る</button></div>' : '');
+    const bar = $('.hist-bar', view);
+    if (bar) view.style.setProperty('--hbar', Math.max(0, bar.offsetHeight - 14) + 'px'); // 一覧の見出しを帯のすぐ下に止める
     hydrate(view);
   }
 
@@ -998,9 +1122,15 @@
     return (ui.hist.items || []).find((r) => r.id === id);
   }
 
-  function showRecordModal(r) {
+  /* list があれば、その中の写真(新しい順)を ←/→ で行き来できる */
+  function showRecordModal(r, list) {
     const cam = CM.camera(r.cameraId);
-    const m = modal('<h2>' + (cam ? cam.no + ' ' + esc(cam.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</h2>' +
+    const steps = (list || []).filter((x) => x.file).sort((a, b) => b.taken - a.taken);
+    const si = steps.findIndex((x) => x.id === r.id);
+    const stepBtns = si < 0 ? '' : '<div class="row rec-steps"><button data-recstep="-1"' + (si <= 0 ? ' disabled' : '') + ' title="1つ新しい写真(←キー)">' + ICON.left + ' 新しい写真</button>' +
+      '<span class="muted">' + (si + 1) + ' / ' + steps.length + '</span>' +
+      '<button data-recstep="1"' + (si >= steps.length - 1 ? ' disabled' : '') + ' title="1つ古い写真(→キー)">古い写真 ' + ICON.right + '</button></div>';
+    const m = modal('<h2>' + (cam ? cam.no + ' ' + esc(cam.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</h2>' + stepBtns +
       '<div class="detail-img"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file || '') + '"' + ledAttr(r.leds, r.ledChanges) + '>読み込み中…</div></div>' +
       (r.leds && r.leds.length ? ledListHtml(r.leds, r.ledChanges) : cam && !(cam.leds && cam.leds.length) ? wholeDiffPanel(cam, r) : '') +
       '<div class="kv"><div>結果</div><div>' + chip(r.result, CM.resultName(r.result)) + '</div><div>ファイル名</div><div>' + esc(r.file || '-') + '</div>' +
@@ -1010,7 +1140,68 @@
       '<div>前回との差</div><div>' + val(r.diffs, 'change') + '</div></div>' +
       '<div class="acts"><button data-close>閉じる</button></div>', true);
     $('[data-close]', m).onclick = closeModal;
+    $$('[data-recstep]', m).forEach((b) => {
+      b.onclick = () => { const nx = steps[si + parseInt(b.dataset.recstep, 10)]; if (nx) showRecordModal(nx, list); };
+    });
     hydrate(m);
+  }
+
+  /* ---------- 見比べ ----------
+     2枚を並べ、拡大・移動・回転はいっしょに動く。違う所を赤い枠で囲み、点灯・消灯が違う監視範囲も枠で示す */
+  function ledDiffIds(a, b) {
+    const mb = new Map((b.leds || []).map((x) => [x.id, x]));
+    return (a.leds || []).filter((x) => mb.has(x.id) && x.on != null && mb.get(x.id).on != null && mb.get(x.id).on !== x.on);
+  }
+  async function compareDiff(a, b) {
+    const ca = CM.camera(a.cameraId), cb = CM.camera(b.cameraId);
+    const fa = ca && (await CM.readSourceFile(ca, a.file));
+    const fb = cb && (await CM.readSourceFile(cb, b.file));
+    if (!fa || !fb) return null;
+    const ba = await createImageBitmap(fa), bb = await createImageBitmap(fb);
+    const W = 320, H = Math.max(1, Math.min(640, Math.round(W * (ba.height || 9) / (ba.width || 16))));
+    const gray = (bmp) => {
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, W, H);
+      const d = ctx.getImageData(0, 0, W, H).data;
+      const g = new Uint8Array(W * H);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+      return g;
+    };
+    const ga = gray(ba), gb = gray(bb);
+    if (ba.close) ba.close();
+    if (bb.close) bb.close();
+    const n = CM.settings.numbers;
+    return U.diffRegions(ga, gb, W, H, n.pixelThreshold, n.compareMinPct);
+  }
+  async function compareModal(a, b) {
+    delete PZ_GROUPS.cmp;
+    const ledIds = ledDiffIds(a, b);
+    const box = (r) => {
+      const c = CM.camera(r.cameraId);
+      return '<div><div class="muted">' + (c ? c.no + ' ' + esc(c.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</div>' +
+        '<div class="detail-img" data-pzlink="cmp"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file) + '"' + ledAttr(r.leds, ledIds) + '></div></div></div>';
+    };
+    const m = modal('<h2>見比べる</h2><div class="compare">' + box(a) + box(b) + '</div>' +
+      '<div class="cmp-info" id="cmpInfo">違う所を調べています…</div>' +
+      '<div class="acts"><button data-close>閉じる</button></div>', true);
+    $('[data-close]', m).onclick = closeModal;
+    await hydrate(m);
+    let regions = null;
+    try { regions = await compareDiff(a, b); } catch (err) { regions = null; }
+    const info = $('#cmpInfo', m);
+    if (!info) return; // 閉じられた
+    const ledText = ledIds.length ? '<br>点灯・消灯が違う監視範囲: <b>' + ledIds.map((x) => esc(x.name)).join('、') + '</b>(黄色い枠)' : '';
+    if (!regions) { info.innerHTML = '写真が読めないので、違う所は調べられませんでした。' + ledText; return; }
+    for (const holder of $$('.compare [data-file]', m)) {
+      const img = $('img', holder);
+      if (!img) continue;
+      const layer = $('.ovl', holder) || attachOverlay(holder, img, null, [], null);
+      layer.insertAdjacentHTML('beforeend', regions.map((r) => '<div class="diff-box" style="left:' + pct(r.x) + ';top:' + pct(r.y) + ';width:' + pct(r.w) + ';height:' + pct(r.h) + '"></div>').join(''));
+    }
+    info.innerHTML = (regions.length ? '違う所 <b>' + regions.length + ' か所</b>を赤い枠で囲みました。' : '目立った違いはありませんでした。') +
+      '<span class="muted">写真の ' + CM.settings.numbers.compareMinPct + '% より小さい違いには枠を付けません(設定で変えられます)。ホイールで2枚いっしょに拡大できます。</span>' + ledText;
   }
 
   function val(o, k) { return o && o[k] != null ? o[k] + '%' : '-'; }
@@ -1070,10 +1261,11 @@
       // 数値
       '<div class="panel wide"><h3>数値</h3><div class="form" style="grid-template-columns:260px 1fr 260px 1fr">' +
       numRow('defaultInterval', '取得の間隔の初期値(新しいカメラ)', '分', 1, 1440) +
-      numRow('liveReload', 'ライブの読み直し間隔', '秒', 1, 3600) +
+      numRow('liveReload', '画面の読み直し間隔(ライブ・定期撮影)', '秒', 1, 3600) +
       numRow('nonewCount', '新しい写真がないとき、知らせるまでの連続回数', '回(カメラごとに変えられます)', 1, 1000) +
       numRow('defaultSens', 'アラートの感度の初期値', '%', 0.1, 100, 0.1) +
       numRow('pixelThreshold', '1画素を「違う」とみなす明るさの差', '(0〜255)', 1, 255) +
+      numRow('compareMinPct', '見比べで赤い枠を付ける違いの最小の大きさ', '%(写真の面積に対して。これより小さい違いは枠を付けない)', 0, 100, 0.01) +
       numRow('renotifyMin', '同じアラートを再び知らせるまでの間', '分', 0, 1440) +
       numRow('recentAlerts', '最近のアラートの表示件数', '件', 1, 50) +
       numRow('tickerCount', '上の帯で順に出す最新のアラート', '件(0は出さない)', 0, 20) +
@@ -2192,6 +2384,25 @@
     });
     camMenuOn($('#camList'));
     camMenuOn($('#view'));
+    // 履歴の行・写真を右クリック: 大きく見る・チェック・見比べ・絞り込み
+    $('#view').addEventListener('contextmenu', (e) => {
+      if (ui.tab !== 'history') return;
+      const el = e.target.closest && e.target.closest('[data-view]');
+      const r = el && findRecord(el.dataset.view);
+      if (!r) return;
+      e.preventDefault();
+      const h = ui.hist;
+      const cam = CM.camera(r.cameraId);
+      const items = [{ label: '大きく見る', run: () => showRecordModal(r, h.sortedList) }];
+      if (r.file) items.push({ label: h.sel.has(r.id) ? 'チェックを外す' : 'チェックを付ける', run: () => { h.sel.has(r.id) ? h.sel.delete(r.id) : h.sel.add(r.id); render(); } });
+      const others = Array.from(h.sel).filter((id) => id !== r.id).map(findRecord).filter((x) => x && x.file);
+      if (r.file && others.length === 1) items.push({ label: 'チェックした写真と見比べる', run: () => { const o = others[0]; compareModal(o.taken <= r.taken ? o : r, o.taken <= r.taken ? r : o); } });
+      if (h.sel.size) items.push({ label: 'チェックをすべて外す(' + h.sel.size + ')', run: () => { h.sel.clear(); render(); } });
+      if (cam && h.cam !== cam.id) items.push({ label: 'このカメラ(' + cam.name + ')だけにする', run: () => { h.cam = cam.id; h.items = null; h.shown = 120; render(); } });
+      if (h.result !== r.result) items.push({ label: '結果が「' + CM.resultName(r.result) + '」のものだけにする', run: () => { h.result = r.result; h.items = null; h.shown = 120; render(); } });
+      if (h.cam || h.result) items.push({ label: 'カメラと結果の絞り込みを外す', run: () => { h.cam = ''; h.result = ''; h.items = null; h.shown = 120; render(); } });
+      showCtx(e.clientX, e.clientY, items);
+    });
 
     document.body.addEventListener('click', async (e) => {
       const act = e.target.closest('[data-act]');
@@ -2321,7 +2532,7 @@
       }
       if (btn.dataset.tp) { ui.thumbPage = Math.max(0, ui.thumbPage + parseInt(btn.dataset.tp, 10)); render(); return; }
       if (btn.dataset.rec) { ui.recId = btn.dataset.rec; render(); return; }
-      if (btn.dataset.recinfo) { const r = CM.recordsFor(cam.id, ui.day).find((x) => x.id === btn.dataset.recinfo); if (r) showRecordModal(r); return; }
+      if (btn.dataset.recinfo) { const dayRecs = CM.recordsFor(cam.id, ui.day); const r = dayRecs.find((x) => x.id === btn.dataset.recinfo); if (r) showRecordModal(r, dayRecs); return; }
       if (btn.dataset.seg) {
         const seg = Math.max(5, CM.settings.numbers.timelineMin) * 60000;
         const s = U.parseYmd(ui.day).getTime() + parseInt(btn.dataset.seg, 10) * seg;
@@ -2349,19 +2560,18 @@
         return;
       }
       if (btn.id === 'alertBulk') { bulkStageModal(); return; }
+      if (btn.id === 'alertPickClear') { ui.alertPick.clear(); render(); return; }
       if (btn.id === 'alertCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }
       // 履歴
-      if (btn.dataset.view) { const r = findRecord(btn.dataset.view); if (r) showRecordModal(r); return; }
+      if (btn.dataset.view) { const r = findRecord(btn.dataset.view); if (r) showRecordModal(r, ui.hist.sortedList); return; }
       if (btn.id === 'histMore') { ui.hist.shown += 120; render(); return; }
       if (btn.id === 'histCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('records_' + ui.hist.from + '_' + ui.hist.to + '.csv', CM.recordsCsv(ui.hist.items || [])); return; }
       if (btn.id === 'histCompare') {
         const [a, b] = Array.from(ui.hist.sel).map(findRecord);
-        const box = (r) => { const c = CM.camera(r.cameraId); return '<div><div class="muted">' + (c ? c.no + ' ' + esc(c.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</div><div class="detail-img"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file) + '"></div></div></div>'; };
-        const m = modal('<h2>見比べる</h2><div class="compare">' + box(a) + box(b) + '</div><div class="acts"><button data-close>閉じる</button></div>', true);
-        $('[data-close]', m).onclick = closeModal;
-        hydrate(m);
+        if (a && b) compareModal(a.taken <= b.taken ? a : b, a.taken <= b.taken ? b : a);
         return;
       }
+      if (btn.id === 'histClear') { ui.hist.sel.clear(); render(); return; }
       if (btn.id === 'histExport') {
         if (!(await requirePc('写真の書き出し'))) return;
         try {

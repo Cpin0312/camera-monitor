@@ -202,7 +202,7 @@ async function demoRun() {
   check($$(w, '.thumb:not(.blank)').length > 0, 'サムネイルが出る: ' + $$(w, '.thumb:not(.blank)').length);
   check($$(w, '.tl-seg').length === 24, 'タイムラインが24目盛り');
   check(!$(w, '.tl-day.open') && !$(w, '.shoot-mid .led-panel') && $$(w, '.shoot-mid > .panel').length === 2, '中段は撮影状況と最近のアラートの2つ、日付の切り替えはふだん出ない');
-  check($(w, '.mainimg .hov-acts #captureNow') && $(w, '.mainimg .hov-acts #editCam'), '今すぐ取得・編集は写真にマウスを乗せたときの操作にある');
+  check($(w, '.main-bar #captureNow') && $(w, '.main-bar #editCam') && !$(w, '.mainimg button') && !$(w, '.mainimg .stamp'), '大きな写真の上は写真と枠だけ。日時・前後・拡大・操作は写真の下の帯にある');
   check($$(w, '.tl-seg.ok, .tl-seg.alert, .tl-seg.fail').length >= 3, '色のついた目盛りがある');
   const firstStamp = text(w, '.stamp');
   check($(w, '.shoot .nav.l').disabled && !$(w, '.shoot .nav.r').disabled, 'いちばん新しい写真では左(新しい方)が押せず、右(古い方)が押せる');
@@ -277,7 +277,7 @@ async function demoRun() {
       'ライブのカメラをクリックすると、そのカメラの定期撮影タブへ移る: ' + text(w, '.cam-title'));
     // 大きな写真の拡大・縮小
     const inner = $(w, '.shoot .mainimg > [data-file]');
-    check(!!$(w, '.mainimg .mz') && text(w, '.mz-v') === '100%', '大きな写真に拡大・縮小のボタン');
+    check(!!$(w, '.main-bar .mz') && text(w, '.mz-v') === '100%', '写真の下の帯に拡大・縮小のボタン');
     inner.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     check(/scale\(1\.25\)/.test(inner.style.transform) && text(w, '.mz-v') === '125%', 'ホイールで拡大する: ' + inner.style.transform);
     click(w, $(w, '[data-mz="in"]'), '＋'); await sleep(50);
@@ -358,6 +358,13 @@ async function demoRun() {
   const allRows = $$(w, '[data-alertrow]').length;
   change(w, $(w, '[data-af="type"]'), 'fail', '種類 取得失敗'); await sleep(300);
   check($$(w, '[data-alertrow]').length <= allRows, '種類で絞り込める: ' + $$(w, '[data-alertrow]').length + '/' + allRows);
+  change(w, $(w, '[data-af="type"]'), '', '種類すべて'); await sleep(300);
+  if ($(w, '[data-apick]')) {
+    change(w, $(w, '[data-apick]'), true, 'アラートを選ぶ'); await sleep(200);
+    check(!$(w, '#alertPickClear').disabled && /チェック 1件/.test(text(w, '.alert-bar')), 'アラートにもチェックの数と「すべて外す」');
+    click(w, $(w, '#alertPickClear'), 'アラートのチェックを外す'); await sleep(200);
+    check($$(w, '[data-apick]:checked').length === 0, 'アラートのチェックをすべて外せる');
+  }
   // 履歴
   click(w, $(w, '.tab[data-tab="history"]'), 'tab history'); await sleep(500);
   check($$(w, '.hcard').length > 0, '履歴カード: ' + $$(w, '.hcard').length);
@@ -373,7 +380,52 @@ async function demoRun() {
   check(!$(w, '#histCompare').disabled, '2枚選ぶと見比べられる');
   click(w, $(w, '#histCompare'), '見比べる'); await sleep(300);
   check($$(w, '.compare .detail-img').length === 2, '見比べる画面に2枚');
+  await sleep(1500);
+  check(/違う所 \d+ か所|目立った違いはありませんでした/.test(text(w, '#cmpInfo')), '見比べると違う所を調べて知らせる: ' + text(w, '#cmpInfo').slice(0, 40));
+  {
+    const m = /違う所 (\d+) か所/.exec(text(w, '#cmpInfo'));
+    check(!m || $$(w, '.compare .diff-box').length === 2 * +m[1], '違う所は2枚とも赤い枠で囲む: ' + $$(w, '.compare .diff-box').length);
+  }
+  check($$(w, '.compare .pzbar').length === 2 && $$(w, '.compare .detail-img.pz').length === 2, '見比べの2枚にも拡大・回転の操作が付く');
+  $(w, '.compare .detail-img').dispatchEvent(new w.WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await sleep(100);
+  {
+    const ts = $$(w, '.compare .detail-img > [data-file]').map((x) => x.style.transform);
+    check(/scale\(1\.25\)/.test(ts[0]) && ts[0] === ts[1], '片方をホイールで拡大すると、2枚いっしょに拡大する: ' + ts[1]);
+  }
+  click(w, $$(w, '.compare .pzbar [data-pzb="rr"]')[1], '右に回す'); await sleep(100);
+  check($$(w, '.compare .detail-img > [data-file]').every((x) => /rotate\(90deg\)/.test(x.style.transform)), '回すのも2枚いっしょ');
+  click(w, $(w, '.compare .pzbar [data-pzb="reset"]'), '全体'); await sleep(100);
+  check($$(w, '.compare .detail-img > [data-file]').every((x) => !x.style.transform) && text(w, '.compare .pzbar .mz-v') === '100%', '「全体」で2枚とも元に戻る');
   click(w, $(w, '#modalRoot [data-close]'), '閉じる'); await sleep(200);
+  // チェックをすべて外す・右クリック
+  check(/チェック 2枚/.test(text(w, '.hist-bar')) && !$(w, '#histClear').disabled, '上の帯にチェックの枚数と「すべて外す」');
+  check(!!$(w, '.hist-bar .panel [data-hf="cam"]') && !!$(w, '.hist-bar #histCompare'), '絞り込みと見比べは上に止まる帯の中');
+  click(w, $(w, '#histClear'), 'チェックをすべて外す'); await sleep(300);
+  check($$(w, '[data-pick]:checked').length === 0 && $(w, '#histClear').disabled && /チェック 0枚/.test(text(w, '.hist-bar')), 'チェックをすべて外せる');
+  const rc = (el) => el.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60, button: 2 }));
+  const withFile = () => $$(w, '.hcard').filter((c) => c.querySelector('[data-pick]:not([disabled])')).map((c) => c.querySelector('[data-view]'));
+  rc(withFile()[0]); await sleep(100);
+  check(/チェックを付ける/.test(text(w, '#ctxRoot')) && /大きく見る/.test(text(w, '#ctxRoot')) && /だけにする/.test(text(w, '#ctxRoot')), '写真を右クリックするとメニュー: ' + text(w, '#ctxRoot'));
+  click(w, $$(w, '#ctxRoot [data-ci]').find((d) => /チェックを付ける/.test(d.textContent)), '右クリックでチェック'); await sleep(300);
+  check($$(w, '[data-pick]:checked').length === 1, '右クリックでチェックを付けられる');
+  rc(withFile()[1]); await sleep(100);
+  check(/チェックした写真と見比べる/.test(text(w, '#ctxRoot')), '1枚チェックしてあれば、別の写真の右クリックで見比べられる');
+  click(w, $$(w, '#ctxRoot [data-ci]').find((d) => /見比べる/.test(d.textContent)), '右クリックで見比べ'); await sleep(400);
+  check($$(w, '.compare .detail-img').length === 2, '右クリックから見比べる画面が開く');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); await sleep(1200);
+  rc(withFile()[0]); await sleep(100);
+  click(w, $$(w, '#ctxRoot [data-ci]').find((d) => /このカメラ/.test(d.textContent)), '右クリックでカメラだけ'); await sleep(500);
+  {
+    const camSel = $(w, '[data-hf="cam"]').value;
+    check(camSel && $$(w, '.hcard').length > 0, '右クリックでそのカメラだけに絞れる');
+    rc($$(w, '.hcard [data-view]')[0]); await sleep(100);
+    click(w, $$(w, '#ctxRoot [data-ci]').find((d) => /絞り込みを外す/.test(d.textContent)), '絞り込みを外す'); await sleep(500);
+    check($(w, '[data-hf="cam"]').value === '', '右クリックで絞り込みを外せる');
+  }
+  if (!$(w, '#histClear').disabled) { click(w, $(w, '#histClear'), 'チェックを外す'); await sleep(300); }
+  // 見比べ(元の続き)のため、もう一度2枚選んでおく
+  change(w, $$(w, '[data-pick]:not([disabled])')[0], true, 'pick1'); await sleep(200);
+  change(w, $$(w, '[data-pick]:not([disabled])')[1], true, 'pick2'); await sleep(300);
   // 並び順と一覧表示
   change(w, $(w, '#histOrder'), 'old', '古い順'); await sleep(400);
   const order = (w.document.querySelectorAll('.hcard .meta span:nth-of-type(2)'));
@@ -395,8 +447,18 @@ async function demoRun() {
   click(w, $(w, '[data-hview="cards"]'), '写真表示に戻す'); await sleep(300);
   change(w, $(w, '#histOrder'), 'new', '新しい順に戻す'); await sleep(300);
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); await sleep(100);
-  click(w, $(w, '[data-view]'), '写真を大きく'); await sleep(300);
+  click(w, $$(w, '.hcard').filter((c) => c.querySelector('[data-pick]:not([disabled])'))[0].querySelector('[data-view]'), '写真を大きく'); await sleep(300);
   check(/結果/.test(text(w, '#modalRoot')), '写真を押すと大きく見られる');
+  await sleep(500);
+  check(!!$(w, '#modalRoot .detail-img.pz') && !!$(w, '#modalRoot .pzbar [data-pzb="in"]'), '大きく見る画面にも拡大・回転の操作');
+  click(w, $(w, '#modalRoot .pzbar [data-pzb="in"]'), '拡大'); await sleep(100);
+  check(text(w, '#modalRoot .pzbar .mz-v') === '125%', '「+」で拡大できる');
+  {
+    const t1 = text(w, '#modalRoot h2');
+    check(!!$(w, '#modalRoot [data-recstep="1"]') && $(w, '#modalRoot [data-recstep="-1"]').disabled, '新しい写真・古い写真へのボタン(いちばん新しいので「新しい写真」は押せない)');
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight' })); await sleep(400);
+    check(text(w, '#modalRoot h2') !== t1 && !$(w, '#modalRoot [data-recstep="-1"]').disabled, '→キーで1つ古い写真へ: ' + text(w, '#modalRoot h2'));
+  }
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); await sleep(100);
   // 設定
   click(w, $(w, '.tab[data-tab="settings"]'), 'tab settings'); await sleep(300);
@@ -492,7 +554,7 @@ async function ledRun() {
     w.CM.emit('change'); await sleep(300);
   }
   check($$(w, '.mainimg .led-box.on').length >= 1, '点灯の枠は色が変わる');
-  check(/電源/.test(text(w, '.mainimg .led-box.on .led-tag')) || $$(w, '.mainimg .led-box.on').some((b) => /電源/.test(b.textContent)), '枠に名前と明るさが付く');
+  check($$(w, '.mainimg .led-box.on').some((b) => /電源 明るさ \d+ 点灯/.test(b.title)), '枠にマウスを乗せると名前と明るさが出る(写真の上に文字は出さない)');
   // アラートの詳細
   click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(400);
   const row = $$(w, '[data-alertrow]').find((r) => ledAlerts.some((a) => a.id === r.dataset.alertrow));
@@ -778,6 +840,63 @@ async function ledRun() {
   click(w, $(w, '[data-act="reset-data"]'), '初期化(設定)'); await sleep(200);
   click(w, $(w, '#dialogRoot [data-r="1"]'), '初期化する'); await sleep(500);
   check(w.CM.settings.cameras.length === 0 && $$(w, '.cam-item').length === 0, '設定を初期化するとカメラがなくなる');
+  return w;
+}
+
+async function importLedRun() {
+  log('== カメラを足したときの取り込みでも、監視範囲を調べる');
+  const w = makeDom('?demo');
+  await sleep(1500);
+  const c5 = w.CM.camera('demo_cam5');
+  const next = JSON.parse(JSON.stringify(w.CM.settings));
+  const cam = JSON.parse(JSON.stringify(c5));
+  cam.id = 'imp_cam'; cam.no = 9; cam.name = '取り込み確認';
+  next.cameras.push(cam);
+  await w.CM.applySettings(next);
+  const dir = w.CM.camDirs['demo_cam5'];
+  await w.CM.setCamFolder('imp_cam', dir);
+  const c = w.CM.camera('imp_cam');
+  w.CM.runtime('imp_cam').last = null;
+  // デモの写真の点灯・消灯は時刻で変わるので、1つ目の監視範囲だけ「途中から消灯」と測らせる(ほかはずっと点灯)
+  const src = await w.CM.cameraDir(c);
+  const fl = [];
+  for await (const [n, hd] of src.entries()) if (hd.kind === 'file') fl.push(await hd.getFile());
+  fl.sort((x, y) => x.lastModified - y.lastModified);
+  const offNames = new Set(fl.slice(Math.ceil(fl.length / 2)).map((f) => f.name));
+  const origMeasure = w.CM.measureLeds;
+  w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? !offNames.has(blob.name) : true }));
+  await w.CM.check(c);
+  w.CM.measureLeds = origMeasure;
+  await sleep(500);
+  const all = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file).sort((a, b) => a.taken - b.taken);
+  const sw = all.filter((x) => x.ledChanges && x.ledChanges.length);
+  check(all.length > 1 && all.every((x) => x.imported && x.leds && x.leds.length === 3), '取り込んだ写真も全部、監視範囲を測る: ' + all.length + '件');
+  check(sw.length === 1 && sw.every((x) => x.result === 'alert' && x.alertTypes.indexOf('led') >= 0), '取り込み中に点灯・消灯が変わった写真は「アラートあり」の記録になる: ' + sw.length + '件');
+  check(all.filter((x) => x.leds && x.leds[0].on === false).length === offNames.size, '変わったあと消えたままの写真も、消灯として記録している');
+  check(all.filter((x) => x.result === 'alert').length === sw.length, '変わらない写真は正常(消えたままは正常)');
+  check(w.CM.alerts.filter((a) => a.cameraId === 'imp_cam').length === 0, '取り込んだ写真ではアラートの一覧には足さない');
+  check(!/点灯・消灯は調べていません/.test(text(w, '#banners')), '監視範囲があれば「調べていません」とは出さない');
+  {
+    // 5秒ごとの読み直し: 増えた写真があるときだけ記録し、「新しい写真なし」は記録しない
+    const cnt = () => [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).length;
+    const before = cnt();
+    await w.CM.check(c, null, { onlyNew: true });
+    check(cnt() === before, '増えた写真がなければ、読み直しでは何も記録しない');
+    const base = src;
+    const names = []; for await (const [n] of base.entries()) names.push(n);
+    const srcFile = await (await base.getFileHandle(names[0])).getFile();
+    const nf = new w.File([srcFile], 'zz_new.jpg', { type: srcFile.type, lastModified: Date.now() + 1000 });
+    const fh = { kind: 'file', name: 'zz_new.jpg', getFile: async () => nf };
+    w.CM.tempDirs['imp_cam'] = { kind: 'directory', name: base.name,
+      async *entries() { for await (const e of base.entries()) yield e; yield ['zz_new.jpg', fh]; },
+      getFileHandle: async (n, o) => (n === 'zz_new.jpg' ? fh : base.getFileHandle(n, o)),
+      getDirectoryHandle: (n, o) => base.getDirectoryHandle(n, o) };
+    const r = w.CM.runtime('imp_cam');
+    r.nextDue = Date.now() + 3600000; r.quickAt = 0;
+    await w.CM.tick(); await sleep(800);
+    check(cnt() === before + 1 && w.CM.runtime('imp_cam').last.file === 'zz_new.jpg', '撮影間隔の途中でも、読み直し間隔(5秒)ごとに増えた写真を見つけて記録する');
+    delete w.CM.tempDirs['imp_cam'];
+  }
   return w;
 }
 
@@ -1333,6 +1452,7 @@ async function legacyRun() {
 (async () => {
   if (process.env.ONLY) { try { await eval(process.env.ONLY + '()'); } catch (e) { errors.push(process.env.ONLY + ': ' + e.stack); } log('\n== 問題: ' + errors.length); errors.forEach((e) => log(' - ' + e)); process.exit(errors.length ? 1 : 0); }
   try { await demoRun(); } catch (e) { errors.push('demoRun: ' + e.stack); }
+  try { await importLedRun(); } catch (e) { errors.push('importLedRun: ' + e.stack); }
   try { await firstRun(); } catch (e) { errors.push('firstRun: ' + e.stack); }
   try { await ledRun(); } catch (e) { errors.push("ledRun: " + e.stack); }
   try { await sharedRun(); } catch (e) { errors.push('sharedRun: ' + e.stack); }

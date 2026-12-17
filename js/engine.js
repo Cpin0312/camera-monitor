@@ -451,6 +451,7 @@
       if (!o || JSON.stringify(o.leds || []) !== JSON.stringify(cam.leds || []) || o.folder !== cam.folder) CM.runtime(cam.id).prevLeds = null;
     }
     await CM.saveSettings();
+    if (CM.timer) CM.startScheduler(); // 画面の読み直し間隔が変わったとき
     CM.emit('change');
   };
 
@@ -655,6 +656,8 @@
   };
 
   /* 記録にあるファイル名(中のフォルダからの場所のこともある)の写真を元のフォルダから読む。無ければ null */
+  CM.cameraDir = cameraDir;
+
   CM.readSourceFile = async function (cam, name) {
     try {
       const parts = String(name).split('/');
@@ -1008,12 +1011,15 @@
 
   /* ふだんの見回り。前に記録した写真より後に増えた写真を、古い順に1枚ずつ記録する
      (15秒後に3枚増えていたら3件。どれも写真の時刻で記録する)。増えていなければ「新しい写真なし」を記録 */
-  CM.check = async function (cam, planned) {
+  /* opts.onlyNew: 画面の読み直し(数秒ごと)。増えた写真があるときだけ記録し、「新しい写真なし」や取得失敗は記録しない */
+  CM.check = async function (cam, planned, opts) {
     const r = CM.runtime(cam.id);
     if (r.busy || r.catching || !CM.backend) return null;
+    const onlyNew = !!(opts && opts.onlyNew);
     let last = r.lastFile;
     if (!last) {
       last = await lastRecorded(cam);
+      if (!last && onlyNew) return null; // 取り込みは、ふだんの見回りで始める
       // まだ1枚も記録していないカメラ(足したばかり・このPCではじめてフォルダを選んだ)は、フォルダにある写真を古い順に全部記録する
       if (!last) return CM.importFolder(cam, planned);
       r.lastFile = last;
@@ -1024,7 +1030,10 @@
       list = await unseenFiles(cam, await listFolder(cam));
     } catch (e) { list = null; }
     // 増えていない・フォルダが開けないときは、これまでどおり最新の1枚で調べる(新しい写真なし・取得失敗の記録)
-    if (!list || !list.length) { r.lastBatch = 1; return CM.capture(cam, planned); }
+    if (!list || !list.length) {
+      if (onlyNew) return null;
+      r.lastBatch = 1; return CM.capture(cam, planned);
+    }
     const max = Math.max(1, Math.floor(Number(CM.settings.numbers.catchupMax) || 300));
     if (list.length > max) list = list.slice(-max);
     if (planned) CM.noteDelay(cam, CM.now() - planned);
@@ -1082,7 +1091,7 @@
     }
     r.lastBatch = prog.done;
     CM.notices = CM.notices.filter((x) => !(x.kind === 'import' && x.cameraId === cam.id));
-    CM.notices.push({ id: U.uid('nt'), kind: 'import', cameraId: cam.id, name: cam.name, count: prog.done, alerts: alerts,
+    CM.notices.push({ id: U.uid('nt'), kind: 'import', cameraId: cam.id, name: cam.name, count: prog.done, alerts: alerts, leds: (cam.leds || []).length,
       from: list[0].key, to: list[prog.done - 1] ? list[prog.done - 1].key : list[0].key, at: Date.now() });
     CM.emit('change');
     return rec;
@@ -1317,7 +1326,7 @@
   /* ---------- 定期的な取得 ---------- */
   CM.startScheduler = function () {
     if (CM.timer) clearInterval(CM.timer);
-    CM.timer = setInterval(CM.tick, 5000);
+    CM.timer = setInterval(CM.tick, Math.min(5000, Math.max(1, Number(CM.settings.numbers.liveReload) || 5) * 1000));
   };
 
   CM.tick = async function () {
@@ -1343,6 +1352,14 @@
         // 予定を2回以上飛ばすほど遅れたときは、その間の写真をさかのぼって調べる
         if (now - planned >= Math.max(1, cam.interval) * 60000) { CM.noteDelay(cam, now - planned); late.push(cam); continue; }
         CM.check(cam, planned).catch((e) => console.error(e));
+        r.quickAt = now;
+        continue;
+      }
+      // 間隔のあいだも、画面の読み直し間隔(初めは5秒)ごとにフォルダを見て、増えた写真があればすぐ記録して画面に出す
+      const quick = Math.max(1, Number(CM.settings.numbers.liveReload) || 5) * 1000;
+      if (!r.busy && now - (r.quickAt || 0) >= quick) {
+        r.quickAt = now;
+        CM.check(cam, null, { onlyNew: true }).catch((e) => console.error(e));
       }
     }
     if (late.length) CM.catchUpAll('late', late).catch((e) => console.error(e));

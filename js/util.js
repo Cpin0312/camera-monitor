@@ -137,6 +137,53 @@
     return w;
   }
 
+  /* 同じ大きさの2枚の白黒画像(a, b)の違う所を、まとまりごとの枠にする(見比べ用)。
+   * cell 画素四方のます目で数え、違う画素(差が threshold より大きい)が frac 以上あるますをつなげる。
+   * 面積が写真の minPct % 未満のまとまりは捨てる。枠は写真に対する割合(0〜1)で、大きい順に返す */
+  function diffRegions(a, b, width, height, threshold, minPct, cell, frac) {
+    cell = cell || 8;
+    frac = frac == null ? 0.1 : frac;
+    const gw = Math.ceil(width / cell), gh = Math.ceil(height / cell);
+    const cnt = new Uint32Array(gw * gh), tot = new Uint32Array(gw * gh);
+    for (let y = 0; y < height; y++) {
+      const row = ((y / cell) | 0) * gw;
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x, c = row + ((x / cell) | 0);
+        tot[c]++;
+        if (Math.abs(a[i] - b[i]) > threshold) cnt[c]++;
+      }
+    }
+    const on = new Uint8Array(gw * gh);
+    for (let c = 0; c < on.length; c++) on[c] = tot[c] && cnt[c] / tot[c] >= frac ? 1 : 0;
+    const seen = new Uint8Array(gw * gh);
+    const out = [];
+    for (let c0 = 0; c0 < on.length; c0++) {
+      if (!on[c0] || seen[c0]) continue;
+      let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
+      const stack = [c0];
+      seen[c0] = 1;
+      while (stack.length) {
+        const c = stack.pop();
+        const cx = c % gw, cy = (c / gw) | 0;
+        if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cy < y0) y0 = cy; if (cy > y1) y1 = cy;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx, ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+            const n = ny * gw + nx;
+            if (on[n] && !seen[n]) { seen[n] = 1; stack.push(n); }
+          }
+        }
+      }
+      const px0 = x0 * cell, py0 = y0 * cell, px1 = Math.min(width, (x1 + 1) * cell), py1 = Math.min(height, (y1 + 1) * cell);
+      const area = (px1 - px0) * (py1 - py0);
+      if (area / (width * height) * 100 < (minPct || 0)) continue;
+      out.push({ x: px0 / width, y: py0 / height, w: (px1 - px0) / width, h: (py1 - py0) / height, area: area });
+    }
+    out.sort((p, q) => q.area - p.area);
+    return out.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  }
+
   function csvEscape(v) {
     const s = v == null ? '' : String(v);
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -160,7 +207,7 @@
 
   const api = {
     IMAGE_EXT, pad, uid, ymd, ym, hm, hms, fmtDateTime, startOfDay, parseYmd,
-    isImageName, normFolder, pickImage, diffPercent,
+    isImageName, normFolder, pickImage, diffPercent, diffRegions,
     nextSlot, thinRecords, worstResult, RESULT_RANK, toCsv, csvEscape, escapeHtml, clampNum,
   };
 
