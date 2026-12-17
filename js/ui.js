@@ -1330,6 +1330,32 @@
     };
   }
 
+  /* アラートの写真の記録。見つからなければアラートに残っている写真の名前と時刻で代わりを作る */
+  async function alertRecord(a) {
+    const cam = CM.camera(a.cameraId);
+    if (!cam || !a.file) return null;
+    let rec = null;
+    try {
+      const day = a.recordDay || U.ymd(new Date(a.at));
+      await CM.loadDay(day);
+      rec = CM.recordsFor(cam.id, day).find((r) => r.id === a.recordId) || null;
+    } catch (e) { rec = null; }
+    return rec || { id: a.recordId || a.id, cameraId: cam.id, file: a.file, taken: a.at, leds: a.leds || null };
+  }
+  /* アラートの写真と、同じカメラの1枚前の写真を見比べる */
+  async function alertCompare(id) {
+    const a = CM.alerts.find((x) => x.id === id);
+    if (!a) return;
+    const cam = CM.camera(a.cameraId);
+    const rec = await alertRecord(a);
+    if (!cam || !rec) { await tell('このアラートには写真がないので、見比べられません。'); return; }
+    let prev = null;
+    try { prev = await CM.recordBefore(cam, rec.taken); } catch (e) { prev = null; }
+    if (!prev) { await tell('この写真より前の写真の記録がないので、見比べられません。'); return; }
+    compareModal(prev, rec);
+  }
+  ui.alertCompare = alertCompare;
+
   function alertDetailHtml(a, al) {
     if (!a) return '<div class="muted">左の一覧からアラートを選ぶと、ここに写真と対応の記録が出ます。</div>';
     const cam = CM.camera(a.cameraId);
@@ -1342,7 +1368,8 @@
       ? areaSideHtml(al.leds, al.changes, null, 'この写真では判定していません').replace('<div class="area-side">', '<div class="area-side">' + (al.none ? '<div class="muted" style="margin-bottom:4px">この写真では測っていないので、場所だけです</div>' : ''))
       : '<div class="area-side"><div class="fe-count">監視範囲 0 個</div><div class="muted">' + (cam ? 'このカメラには監視範囲がありません。' : '') + '</div></div>';
     return '<h3>' + esc(CM.alertMessage(a)) + '</h3>' +
-      '<div class="muted" style="margin-bottom:8px">' + U.fmtDateTime(a.at) + (a.file ? '  ' + esc(a.file) : '') + '</div>' +
+      '<div class="row al-head" style="margin-bottom:8px"><span class="muted grow">' + U.fmtDateTime(a.at) + (a.file ? '  ' + esc(a.file) : '') + '</span>' +
+      (a.file && cam ? '<button id="alertCompare" data-id="' + a.id + '" title="この写真と、同じカメラの1枚前の写真を並べて見比べます">前の1枚と見比べる</button>' : '') + '</div>' +
       '<div class="al-photo"><div class="al-pcol">' + imgBox + '</div>' + side + '</div>' +
       '<div class="row" style="margin:10px 0"><label>対応状況 <select id="stageSel">' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (s.id === a.stageId ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
       '<label>対応した人 <input type="text" id="stageUser" list="nameList" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:140px"></label>' +
@@ -2901,6 +2928,7 @@
         toast('対応状況を記録しました(' + user + '・' + CM.pc + ')', 'info');
         return;
       }
+      if (btn.id === 'alertCompare') { alertCompare(btn.dataset.id); return; }
       if (btn.id === 'alertBulk') { bulkStageModal(); return; }
       if (btn.id === 'alertPickClear') { ui.alertPick.clear(); render(); return; }
       if (btn.id === 'alertCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }

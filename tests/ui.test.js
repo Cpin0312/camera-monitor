@@ -774,6 +774,33 @@ async function ledRun() {
     for (const [o, k] of [[P, 'clientWidth'], [P, 'clientHeight'], [IP, 'naturalWidth'], [IP, 'naturalHeight']]) Reflect.deleteProperty(o, k);
     click(w, $(w, '#alertDetail .pzbar [data-pzb="reset"]'), '全体'); await sleep(50);
   }
+  // アラートの写真を、同じカメラの1枚前の写真と見比べる
+  {
+    const btn = $(w, '#alertDetail #alertCompare');
+    const al = w.CM.alerts.find((a) => a.id === w.CMUI.alertSel);
+    check(!!btn && /前の1枚と見比べる/.test(btn.textContent) && btn.dataset.id === al.id, 'アラートの写真に「前の1枚と見比べる」ボタン');
+    click(w, btn, '前の1枚と見比べる'); await sleep(800);
+    const files = $$(w, '.compare .detail-img > [data-file]').map((x) => x.dataset.file);
+    check(files.length === 2 && files[1] === al.file && files[0] && files[0] !== al.file, '左に1枚前、右にアラートの写真: ' + files.join(' / '));
+    const cam = w.CM.camera(al.cameraId);
+    const prev = await w.CM.recordBefore(cam, al.at);
+    check(prev && prev.file === files[0] && prev.taken < al.at && prev.cameraId === al.cameraId, '左は同じカメラのすぐ前の写真');
+    await sleep(1200);
+    check(/違う所が \d+ か所|目立った違いはありませんでした/.test(text(w, '#cmpInfo')), 'アラートからの見比べでも違う所の数を知らせる');
+    check($$(w, '.compare .ovl').every((o) => o.classList.contains('nodraw')), 'アラートからの見比べでも写真の上には何も描かない');
+    check(w.CM.alerts.find((a) => a.id === al.id).history.length === al.history.length, '見比べてもアラートは変わらない');
+    click(w, $(w, '#modalRoot [data-close]'), '閉じる'); await sleep(200);
+    check(!$(w, '.compare') && !!$(w, '#alertDetail #alertCompare'), '閉じるとアラートの画面に戻る');
+    // 前の写真がないときは知らせるだけ
+    const first = w.CM.alerts.filter((a) => a.cameraId === al.cameraId && a.file).sort((a, b) => a.at - b.at)[0];
+    const fake = { id: 'al-test-first', cameraId: al.cameraId, file: al.file, at: 1, recordId: 'none', recordDay: '1970-01-01', history: [], type: al.type, stageId: al.stageId };
+    w.CM.alerts.push(fake);
+    void first;
+    const p = w.CMUI.alertCompare('al-test-first'); await sleep(300);
+    check(/前の写真の記録がない/.test(text(w, '#dialogRoot')) && !$(w, '.compare'), '前の写真がないときは、見比べられないと知らせる');
+    click(w, $(w, '#dialogRoot [data-r="0"], #dialogRoot button'), 'OK'); await p; await sleep(100);
+    w.CM.alerts.splice(w.CM.alerts.indexOf(fake), 1);
+  }
   // アラートの一覧は上が古く下が新しい。ふだんは一番下(最新)を見せ、自分で上へ動かしたらその場所を保つ
   {
     const P = w.HTMLElement.prototype;

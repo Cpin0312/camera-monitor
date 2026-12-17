@@ -1306,6 +1306,7 @@
     }
     return null;
   }
+  CM.recordBefore = recordBefore;
   /* 写真を記録に回す準備。前に記録した写真より古い写真は「あとから入った写真」として、その前の写真と比べる */
   async function givenFor(cam, m, extra) {
     const r = CM.runtime(cam.id);
