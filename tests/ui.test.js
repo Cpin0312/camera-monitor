@@ -1842,6 +1842,7 @@ async function naokiFlow() {
   // 6. 開き直す(同じPC)
   await sleep(2500);
   check((await w.CM.cacheInfo()).cams === 1, '記録した写真の一覧と写真の更新日時を、このPCのキャッシュに覚える');
+  { const c = await w.CM.cacheInfo(); check(c.copies === 8, '取得して記録した写真の控えを、このPCに覚える(元の写真が読めないときのため): ' + c.copies + '枚'); }
   saveLs(w); w.close();
   w = boot(); await sleep(1500);
   await toAlertTab(w);
@@ -1862,6 +1863,32 @@ async function naokiFlow() {
     check(n === 8, '記録は写真8枚ぶんのまま: ' + n);
     await sleep(2500);
     check((await w.CM.cacheInfo()).cams === 1, '次の確認でキャッシュを作り直す');
+  }
+  // 6b. 写真があれば元の写真、元の写真が読めないときだけ、このPCに覚えた控え
+  {
+    click(w, $(w, '.cam-item[data-cam="' + cam.id + '"]'), 'カメラを選ぶ'); await sleep(200);
+    click(w, $(w, '.tab[data-tab="shoot"]'), '定期撮影'); await sleep(600);
+    const pic = () => $(w, '.shoot .mainimg > [data-file]');
+    const shownName = pic() && pic().dataset.file;
+    check(!!pic() && !!pic().querySelector('img') && !pic().classList.contains('from-copy') && !$(w, '.shoot .main-bar .copy-note'), '写真があるときは元の写真を表示し、控えの印は出さない: ' + shownName);
+    await sleep(500);
+    { const c = await w.CM.cacheInfo(); check(c.copies >= 1, '大きく表示した写真の控えも覚える(キャッシュを消したあと): ' + c.copies + '枚'); }
+    const kept = photos.files.get(shownName);
+    photos.files.delete(shownName); // 元の写真がフォルダから消された(外で消された)ことにする
+    w.CM.forgetImage(w.CM.camera(cam.id), shownName);
+    await w.CMUI.render(); await sleep(600);
+    check(!!pic() && pic().dataset.file === shownName && pic().classList.contains('from-copy') && !!pic().querySelector('img') && /控えの写真/.test(text(w, '.shoot .main-bar')),
+      '元の写真が読めないときだけ、控えの写真を出し、写真の下に「控えの写真(画質が落ちます)」と出す');
+    check(!pic().querySelector('.gone') && !pic().querySelector('.copy-note'), '控えがあれば「消されています」にせず、写真の上には何も描かない');
+    photos.files.set(shownName, kept); // また読めるようになった
+    await w.CMUI.render(); await sleep(600);
+    check(!!pic() && !pic().classList.contains('from-copy') && !$(w, '.shoot .main-bar .copy-note'), '元の写真がまた読めたら、元の写真に戻る');
+    const camO = w.CM.camera(cam.id);
+    w.CM.settings.numbers.cachePhotos = 2;
+    for (const nm of ['p01.jpg', 'p02.jpg', 'p03.jpg']) await w.CM.keepPhotoCopy(camO, nm, new w.File([photos.files.get(nm).data], nm));
+    const c2 = await w.CM.cacheInfo();
+    check(c2.copies === 2 && !!(await w.CM.photoCopyUrl(camO, 'p03.jpg')) && !(await w.CM.photoCopyUrl(camO, 'p01.jpg')), '控えは決めた枚数まで覚え、古いものから消す: ' + c2.copies + '枚');
+    w.CM.settings.numbers.cachePhotos = 500;
   }
   // 7. カメラで絞ってから、設定ごと初期化 → カメラを足し直す
   await toAlertTab(w);

@@ -795,6 +795,7 @@
 
   /* 表示用のURL。開きすぎないように古いものは閉じる */
   const urlCache = new Map();
+  const fileOfUrl = new Map(); // 表示に使っている元の写真(控えを作るときに読み直さないため)
   CM.imageUrl = async function (cam, name) {
     if (!cam || !name) return null;
     const key = cam.id + '/' + name;
@@ -808,18 +809,25 @@
     if (!f) return null;
     const url = URL.createObjectURL(f);
     urlCache.set(key, url);
+    fileOfUrl.set(key, f);
     while (urlCache.size > 300) {
       const k = urlCache.keys().next().value;
       URL.revokeObjectURL(urlCache.get(k));
       urlCache.delete(k);
+      fileOfUrl.delete(k);
     }
     return url;
+  };
+  /* いま表示に使っている元の写真(なければ null。読み直しはしない) */
+  CM.shownFile = function (cam, name) {
+    return cam && name ? fileOfUrl.get(cam.id + '/' + name) || null : null;
   };
   /* 表示中に元の写真が消されたとき、覚えていたURLを捨てる(次は読み直して「消されています」と出す) */
   CM.forgetImage = function (cam, name) {
     if (!cam || !name) return;
     const key = cam.id + '/' + name;
     if (urlCache.has(key)) { URL.revokeObjectURL(urlCache.get(key)); urlCache.delete(key); }
+    fileOfUrl.delete(key);
   };
 
   /* ライブ: いちばん新しい写真を読むだけ。記録はしない */
@@ -956,6 +964,7 @@
         rec.file = picked.name;
         rec.lastModified = picked.lastModified;
         rec.taken = photoTime(cam, picked); // 記録は写真の時刻で付ける(昨日の写真なら昨日の記録)
+        CM.keepPhotoCopy(cam, picked.name, picked.file); // 元の写真が読めなくなったときのための控え(待たない)
         // 比べる相手: ふだんはひとつ前に取得した写真。あとから入った写真は、時刻がその前のいちばん近い写真
         const base = late ? given.base : null;
         let prevGray = late ? null : r.prevGray;
@@ -1154,6 +1163,70 @@
       await ST.cache.set(cacheId('files', camId), { v: CACHE_V, camId: camId, kind: 'files', at: Date.now(), names: Array.from(cur.entries()) });
     });
   }
+  /* ---------- 写真の控え ----------
+   * 元の写真が読めないとき(フォルダから消された・このPCでフォルダを開けない)だけ表示に使う、縮めた写真。
+   * 取得して記録したときと、大きく表示したときに作る。横 numbers.cachePhotoW 画素まで、numbers.cachePhotos 枚まで(古いものから消す)。
+   * 写真が読めるときは必ず元の写真を表示する。測るときは控えを使わない。写真のフォルダには何も書かない */
+  let copyQ = Promise.resolve();
+  let copyKeys = null;
+  const copyKey = (camId, name) => cacheId('img', camId) + '/' + name;
+  const copyIdxId = () => cacheId('imgidx', '*');
+  async function loadCopyKeys() {
+    if (copyKeys) return copyKeys;
+    const c = await cacheGet('imgidx', '*');
+    copyKeys = c && Array.isArray(c.keys) ? c.keys : [];
+    return copyKeys;
+  }
+  async function shrinkPhoto(file, maxW) {
+    const bmp = await createImageBitmap(file);
+    const bw = bmp.width || 640, bh = bmp.height || 480;
+    const sc = Math.min(1, Math.max(160, maxW || 1280) / bw);
+    const w = Math.max(1, Math.round(bw * sc)), h = Math.max(1, Math.round(bh * sc));
+    const cv = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    if (bmp.close) bmp.close();
+    return await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
+  }
+  CM.keepPhotoCopy = function (cam, name, file) {
+    const max = Math.max(0, Math.floor((CM.settings && CM.settings.numbers.cachePhotos) || 0));
+    if (!cacheOn() || !cam || !name || !file || !max) return Promise.resolve(false);
+    const p = copyQ.then(async () => {
+      const keys = await loadCopyKeys();
+      const key = copyKey(cam.id, name);
+      if (keys.indexOf(key) >= 0) return false;
+      const blob = await shrinkPhoto(file, CM.settings.numbers.cachePhotoW);
+      if (!blob) return false;
+      await ST.cache.set(key, { v: CACHE_V, camId: cam.id, kind: 'img', name: name, at: Date.now(), lm: file.lastModified || 0, blob: blob });
+      keys.push(key);
+      while (keys.length > max) { const old = keys.shift(); try { await ST.cache.del(old); } catch (e) { /* よい */ } }
+      await ST.cache.set(copyIdxId(), { v: CACHE_V, camId: null, kind: 'imgidx', keys: keys.slice() });
+      return true;
+    }).catch((e) => { console.warn('写真の控えを覚えられません', name, e); return false; });
+    copyQ = p;
+    return p;
+  };
+  /* 控えの写真のURL(なければ null) */
+  CM.photoCopyUrl = async function (cam, name) {
+    if (!cacheOn() || !cam || !name) return null;
+    try {
+      const v = await ST.cache.get(copyKey(cam.id, name));
+      return v && v.v === CACHE_V && v.blob ? URL.createObjectURL(v.blob) : null;
+    } catch (e) { return null; }
+  };
+  CM.photoCopyCount = async function () { try { return (await loadCopyKeys()).length; } catch (e) { return 0; } };
+  async function forgetCopies(camId) {
+    if (!cacheOn()) return;
+    await (copyQ = copyQ.then(async () => {
+      const keys = await loadCopyKeys();
+      const pre = cacheId('img', camId) + '/';
+      const mine = keys.filter((k) => k.indexOf(pre) === 0);
+      if (!mine.length) return;
+      for (const k of mine) { try { await ST.cache.del(k); } catch (e) { /* よい */ } }
+      copyKeys = keys.filter((k) => k.indexOf(pre) !== 0);
+      await ST.cache.set(copyIdxId(), { v: CACHE_V, camId: null, kind: 'imgidx', keys: copyKeys.slice() });
+    }).catch(() => {}));
+  }
+
   /* カメラ1台ぶんのキャッシュを忘れる(フォルダを替えた・カメラを消した) */
   CM.forgetCache = async function (camId) {
     delete CM.seen[camId];
@@ -1162,6 +1235,7 @@
     const all = dirtyAll(); delete all[camId];
     try { localStorage.setItem(DIRTY_KEY, JSON.stringify(all)); } catch (e) { /* よい */ }
     if (cacheOn()) { try { await ST.cache.del(cacheId('seen', camId)); await ST.cache.del(cacheId('files', camId)); } catch (e) { /* よい */ } }
+    await forgetCopies(camId);
   };
   /* このPCのキャッシュを全部消す(設定の「キャッシュを消す」と初期化) */
   CM.clearCache = async function () {
@@ -1169,18 +1243,22 @@
     CM.fileCache = {};
     Object.keys(cacheTimers).forEach((k) => { clearTimeout(cacheTimers[k]); delete cacheTimers[k]; });
     try { localStorage.removeItem(DIRTY_KEY); } catch (e) { /* よい */ }
+    await copyQ.catch(() => {});
+    copyKeys = null;
     if (ST.cache) { try { await ST.cache.clear(); } catch (e) { /* 開けないときは何もない */ } }
     CM.emit('change');
   };
   /* 今のキャッシュの中身(設定タブに出す) */
   CM.cacheInfo = async function () {
-    const out = { cams: 0, photos: 0, records: 0, on: cacheOn() };
+    const out = { cams: 0, photos: 0, records: 0, copies: 0, on: cacheOn() };
     if (!ST.cache) return out;
     let all = [];
     try { all = await ST.cache.all(); } catch (e) { all = []; }
     const cams = new Set();
     for (const v of all || []) {
       if (!v || v.v !== CACHE_V) continue;
+      if (v.kind === 'img') { out.copies++; continue; }
+      if (v.kind === 'imgidx') continue;
       cams.add(v.camId);
       if (v.kind === 'files') out.photos += (v.names || []).length;
       if (v.kind === 'seen') out.records += (v.keys || []).length;

@@ -235,38 +235,70 @@
       if (box.dataset.done) continue;
       box.dataset.done = '1';
       const cam = CM.camera(box.dataset.cam);
-      const url = await CM.imageUrl(cam, box.dataset.file);
+      const name = box.dataset.file;
+      // 写真があれば元の写真、読めないときだけこのPCに覚えた控え(画質が落ちる)
+      const url = await CM.imageUrl(cam, name);
       if (url) {
-        const img = new Image();
-        img.onerror = () => {
-          /* 開いている間に元の写真が消された。壊れた画像の印は出さない */
-          CM.forgetImage(cam, box.dataset.file);
-          box.innerHTML = GONE_HTML;
-        };
-        img.src = url;
-        img.alt = box.dataset.file;
-        box.innerHTML = '';
-        box.appendChild(img);
-        const rect = box.dataset.rect ? JSON.parse(box.dataset.rect) : null;
-        const leds = box.dataset.leds ? JSON.parse(box.dataset.leds) : null;
-        const changed = box.dataset.changed ? JSON.parse(box.dataset.changed) : null;
-        if (rect || (leds && leds.length)) {
-          const layer = attachOverlay(box, img, rect, leds, changed);
-          // data-nodraw: 写真の上には何も見せない(定期撮影)。場所は一覧から拡大するときにだけ使う
-          if (box.dataset.nodraw) { layer.classList.add('nodraw'); layer.setAttribute('aria-hidden', 'true'); }
+        placePhoto(box, url, false, async () => {
+          /* 開いている間に元の写真が消された。壊れた画像の印は出さず、控えがあれば控えを出す */
+          CM.forgetImage(cam, name);
+          const cu = await CM.photoCopyUrl(cam, name);
+          if (cu) placePhoto(box, cu, true, () => { box.innerHTML = GONE_HTML; markCopy(box, false); });
+          else { box.innerHTML = GONE_HTML; markCopy(box, false); }
+        });
+        // 大きく表示した写真は控えも作る(前の版で記録した写真のため。すでにあれば何もしない)
+        const hd = box.parentElement;
+        if (hd && (hd.classList.contains('mainimg') || hd.classList.contains('detail-img'))) {
+          const f = CM.shownFile(cam, name);
+          if (f) CM.keepPhotoCopy(cam, name, f);
         }
-        // 定期撮影で監視範囲を選んで拡大しているときは、写真が替わっても(大きさが違っても)同じ範囲を真ん中に出し直す
-        if (box.parentElement && box.parentElement.classList.contains('mainimg')) {
-          const again = () => keepAreaZoom(box);
-          if (img.complete && img.naturalWidth) again(); else img.addEventListener('load', again, { once: true });
-        }
-        // 写真の大きさが分かったら、画素のまま見せるかを決め直す
-        if (box.parentElement) { const hd = box.parentElement; if (img.complete && img.naturalWidth) pixUpdate(hd); else img.addEventListener('load', () => pixUpdate(hd), { once: true }); }
-        if (box.parentElement && box.parentElement.classList.contains('detail-img')) makeViewer(box.parentElement);
       } else {
-        box.innerHTML = GONE_HTML;
+        const cu = await CM.photoCopyUrl(cam, name);
+        if (cu) placePhoto(box, cu, true, () => { box.innerHTML = GONE_HTML; markCopy(box, false); });
+        else { box.innerHTML = GONE_HTML; markCopy(box, false); }
       }
     }
+  }
+  /* 写真を箱に入れる。copy: 元の写真が読めず、控えを出しているとき */
+  function placePhoto(box, url, copy, onerror) {
+    const img = new Image();
+    img.onerror = onerror;
+    img.src = url;
+    img.alt = box.dataset.file;
+    box.innerHTML = '';
+    box.appendChild(img);
+    const rect = box.dataset.rect ? JSON.parse(box.dataset.rect) : null;
+    const leds = box.dataset.leds ? JSON.parse(box.dataset.leds) : null;
+    const changed = box.dataset.changed ? JSON.parse(box.dataset.changed) : null;
+    if (rect || (leds && leds.length)) {
+      const layer = attachOverlay(box, img, rect, leds, changed);
+      // data-nodraw: 写真の上には何も見せない(定期撮影)。場所は一覧から拡大するときにだけ使う
+      if (box.dataset.nodraw) { layer.classList.add('nodraw'); layer.setAttribute('aria-hidden', 'true'); }
+    }
+    // 定期撮影で監視範囲を選んで拡大しているときは、写真が替わっても(大きさが違っても)同じ範囲を真ん中に出し直す
+    if (box.parentElement && box.parentElement.classList.contains('mainimg')) {
+      const again = () => keepAreaZoom(box);
+      if (img.complete && img.naturalWidth) again(); else img.addEventListener('load', again, { once: true });
+    }
+    // 写真の大きさが分かったら、画素のまま見せるかを決め直す
+    if (box.parentElement) { const hd = box.parentElement; if (img.complete && img.naturalWidth) pixUpdate(hd); else img.addEventListener('load', () => pixUpdate(hd), { once: true }); }
+    if (box.parentElement && box.parentElement.classList.contains('detail-img')) makeViewer(box.parentElement);
+    markCopy(box, copy);
+  }
+  /* 控えを出しているときは、写真の外(写真の下の帯)にそう書く。写真の上には何も描かない */
+  const COPY_NOTE = '元の写真が読めないため、このPCに覚えた控えを表示しています(画質が落ちます)';
+  function markCopy(box, on) {
+    box.classList.toggle('from-copy', !!on);
+    if (on) box.title = COPY_NOTE; else if (box.title === COPY_NOTE) box.removeAttribute('title');
+    const hd = box.parentElement;
+    if (!hd) return;
+    let bar = null;
+    if (hd.classList.contains('mainimg')) bar = hd.closest('.shoot') && hd.closest('.shoot').querySelector('.main-bar');
+    else if (hd.classList.contains('detail-img')) bar = hd.nextElementSibling && hd.nextElementSibling.classList.contains('pzbar') ? hd.nextElementSibling : null;
+    if (!bar) return;
+    let note = bar.querySelector('.copy-note');
+    if (on && !note) { note = document.createElement('span'); note.className = 'copy-note'; note.textContent = '控えの写真(画質が落ちます)'; note.title = COPY_NOTE; bar.insertBefore(note, bar.firstChild); }
+    if (!on && note) note.remove();
   }
   const GONE_HTML = '<div class="noimg gone">写真は元のフォルダから消されています<small>記録とアラートは残っています</small></div>';
 
@@ -1463,12 +1495,14 @@
       numRow('catchupMax', 'さかのぼって調べる最大枚数(開き直したとき)', '枚(カメラごと、0は調べない)', 0, 100000) +
       numRow('lateSec', '「確認が遅れました」と出すまでの遅れ', '秒', 10, 86400) +
       numRow('sharedReloadSec', '設定ファイルを読み直す間隔', '秒', 10, 86400) +
+      numRow('cachePhotos', '写真の控えをこのPCに覚える枚数', '枚(元の写真が読めないときだけ表示に使う。0は覚えない)', 0, 100000) +
+      numRow('cachePhotoW', '写真の控えの横の大きさ', '画素(これより大きい写真は縮めて覚える)', 160, 8000) +
       '</div></div>' +
       // 書き出し
       sharedPanel() +
       // キャッシュ
       '<div class="panel wide"><h3>このPCのキャッシュ</h3><div class="row"><span id="cacheInfo" class="grow muted">調べています…</span><button data-act="clear-cache">キャッシュを消す</button></div>' +
-      '<div class="muted" style="margin-top:6px">開くたび・数秒ごとの読み直しのたびに全部の写真と記録を読み直さないよう、記録した写真の一覧と写真の更新日時をこのPCのブラウザに覚えています。写真のフォルダには何も書きません。消しても記録は消えず、次の確認で作り直します。名前が同じで中身だけ替わった写真は、「今すぐ取得」かキャッシュを消すと見つけます。</div></div>' +
+      '<div class="muted" style="margin-top:6px">開くたび・数秒ごとの読み直しのたびに全部の写真と記録を読み直さないよう、記録した写真の一覧と写真の更新日時をこのPCのブラウザに覚えています。写真のフォルダには何も書きません。消しても記録は消えず、次の確認で作り直します。名前が同じで中身だけ替わった写真は、「今すぐ取得」かキャッシュを消すと見つけます。<br>写真は、元の写真が読めるときはいつも元の写真を表示します。元の写真がフォルダから消された・このPCでフォルダを開けないときだけ、覚えておいた縮めた控えを表示し、写真の下に「控えの写真(画質が落ちます)」と出します。監視範囲を測るときは控えを使いません。</div></div>' +
       // 初期化
       '<div class="panel wide"><h3>初期化</h3><div class="row">' +
       '<label><input type="checkbox" id="rsSettings"> 設定(カメラ・エリア・アラートの段階など)</label>' +
@@ -1486,7 +1520,7 @@
     const box = $('#cacheInfo');
     if (!box) return;
     box.textContent = !c.on ? 'デモではキャッシュを使いません。'
-      : c.cams ? 'カメラ ' + c.cams + ' 台ぶん(記録した写真 ' + c.records + ' 枚、更新日時 ' + c.photos + ' 枚)を覚えています。'
+      : c.cams ? 'カメラ ' + c.cams + ' 台ぶん(記録した写真 ' + c.records + ' 枚、更新日時 ' + c.photos + ' 枚、写真の控え ' + c.copies + ' 枚)を覚えています。'
         : 'まだ何も覚えていません。';
   }
 
