@@ -387,6 +387,7 @@ async function demoRun() {
     check(!m || $$(w, '.compare .diff-box').length === 2 * +m[1], '違う所は2枚とも赤い枠で囲む: ' + $$(w, '.compare .diff-box').length);
   }
   check($$(w, '.compare .pzbar').length === 2 && $$(w, '.compare .detail-img.pz').length === 2, '見比べの2枚にも拡大・回転の操作が付く');
+  if ($$(w, '.compare .detail-img [data-leds]').length === 2) check($$(w, '.compare .cmp-col .area-tbl').length === 2, '見比べでも、2枚それぞれの横に監視範囲の一覧');
   $(w, '.compare .detail-img').dispatchEvent(new w.WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await sleep(100);
   {
     const ts = $$(w, '.compare .detail-img > [data-file]').map((x) => x.style.transform);
@@ -538,7 +539,19 @@ async function ledRun() {
   // 定期撮影タブ: 写真の上の枠と横の一覧
   click(w, $(w, '.cam-item[data-cam="demo_cam5"]'), 'カメラ5'); await sleep(200);
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(500);
-  check(!$(w, '#view .led-list'), '定期撮影の画面には監視範囲の一覧の枠を出さない(写真どおり)');
+  check($$(w, '#view .main-row .area-side .area-tbl tbody tr').length === 3, '定期撮影の写真の横に、監視範囲の確認と同じ一覧(3つ)');
+  check(/露出/.test(text(w, '#view .area-tbl thead')) && /しきい値/.test(text(w, '#view .area-tbl thead')), '一覧の列は確認の画面と同じ(名前・露出・明るさ・しきい値)');
+  {
+    const row = $(w, '#view .area-tbl tr[data-lid]');
+    row.dispatchEvent(new w.MouseEvent('mouseover', { bubbles: true }));
+    check($$(w, '.mainimg .led-box.hl').length === 1 && $(w, '.mainimg .led-box.hl').dataset.lid === row.dataset.lid, '一覧の行にマウスを乗せると、写真の同じ枠が光る');
+    row.dispatchEvent(new w.MouseEvent('mouseout', { bubbles: true }));
+    check($$(w, '.mainimg .led-box.hl').length === 0, '離すと元に戻る');
+    w.CMUI.zoom = { s: 1, tx: 12345, ty: 12345 };
+    row.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true })); await sleep(50);
+    check(w.CMUI.zoom.tx !== 12345 || w.CMUI.zoom.ty !== 12345, '一覧の行をダブルクリックすると、その監視範囲を大きく出す(写真の拡大の位置が変わる)');
+    click(w, $(w, '.main-bar [data-mz="reset"]'), '全体'); await sleep(50);
+  }
   click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
   check($$(w, '.modal .led-list tbody tr').length === 3, '日時を押すと、3つの枠の一覧が出る');
   click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
@@ -864,7 +877,11 @@ async function importLedRun() {
   fl.sort((x, y) => x.lastModified - y.lastModified);
   const offNames = new Set(fl.slice(Math.ceil(fl.length / 2)).map((f) => f.name));
   const origMeasure = w.CM.measureLeds;
-  w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? !offNames.has(blob.name) : true }));
+  const stubMeasure = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? !offNames.has(blob.name) : true }));
+  w.CM.measureLeds = stubMeasure;
+  const origNotify = w.CM.notify, origSum = w.CM.notifySummary;
+  let notified = 0;
+  w.CM.notify = () => { notified++; }; w.CM.notifySummary = () => { notified++; };
   await w.CM.check(c);
   w.CM.measureLeds = origMeasure;
   await sleep(500);
@@ -874,7 +891,28 @@ async function importLedRun() {
   check(sw.length === 1 && sw.every((x) => x.result === 'alert' && x.alertTypes.indexOf('led') >= 0), '取り込み中に点灯・消灯が変わった写真は「アラートあり」の記録になる: ' + sw.length + '件');
   check(all.filter((x) => x.leds && x.leds[0].on === false).length === offNames.size, '変わったあと消えたままの写真も、消灯として記録している');
   check(all.filter((x) => x.result === 'alert').length === sw.length, '変わらない写真は正常(消えたままは正常)');
-  check(w.CM.alerts.filter((a) => a.cameraId === 'imp_cam').length === 0, '取り込んだ写真ではアラートの一覧には足さない');
+  {
+    const als = w.CM.alerts.filter((a) => a.cameraId === 'imp_cam');
+    check(als.length === 1 && als[0].type === 'led' && als[0].recordId === sw[0].id && als[0].quiet, '取り込んだ写真の点灯・消灯の変化も、アラートタブに入れる: ' + als.length + '件');
+    check(notified === 0, '取り込んだ写真のアラートは通知しない');
+    check(/アラートタブに 1 件入れました/.test(text(w, '#banners')) && $(w, '#banners [data-alert-all="imp_cam"]'), '取り込みの知らせに、アラートタブに入れた件数と「アラートタブで見る」');
+    const old = w.CM.alerts.length;
+    w.CM.measureLeds = stubMeasure;
+    await w.CM.recheck('imp_cam');
+    w.CM.measureLeds = origMeasure;
+    check(w.CM.alerts.length === old && notified === 0, '検査し直しても、同じ記録のアラートは二重に作らない');
+    // 期間の外のアラート: 写真の時刻を古くして、期間の外に出す
+    als[0].at = Date.now() - 30 * 86400000;
+    click(w, $(w, '#banners [data-alert-all="imp_cam"]'), 'アラートタブで見る'); await sleep(300);
+    check($$(w, '#view tr[data-alertrow="' + als[0].id + '"]').length === 1, '「アラートタブで見る」で、期間を外してそのカメラのアラートを出す');
+    w.CMUI.alertFilter.auto = true; w.CMUI.alertFilter.cam = ''; w.CMUI.alertFilter.stage = '';
+    click(w, $(w, '.tabs [data-tab="alert"]') || $(w, '[data-tab="alert"]'), 'アラートタブ'); await sleep(300);
+    check(/期間の外にアラートが/.test(text(w, '#view')) && !$(w, '#view tr[data-alertrow="' + als[0].id + '"]'), '期間の外のアラートは、件数と「期間を外して見る」を出す');
+    click(w, $(w, '#view [data-alert-all="period"]'), '期間を外して見る'); await sleep(300);
+    check($$(w, '#view tr[data-alertrow="' + als[0].id + '"]').length === 1 && !/期間の外にアラートが/.test(text(w, '#view')), '期間を外すと出る');
+    als[0].at = sw[0].taken;
+  }
+  w.CM.notify = origNotify; w.CM.notifySummary = origSum;
   check(!/点灯・消灯は調べていません/.test(text(w, '#banners')), '監視範囲があれば「調べていません」とは出さない');
   {
     // 5秒ごとの読み直し: 増えた写真があるときだけ記録し、「新しい写真なし」は記録しない
@@ -974,7 +1012,10 @@ async function firstRun() {
   check(inFolder.length > 1 && imported.length === inFolder.length, 'カメラを足すと、フォルダにある写真を全部記録する: ' + imported.length + '/' + inFolder.length);
   check(imported.every((r) => r.imported), '取り込んだ記録には印が付く');
   check(new Set(imported.map((r) => r.file)).size === inFolder.length, '1枚に1記録(重なりなし)');
-  check(w.CM.alerts.length === alertsBefore, '前からある写真では、アラートを作らない');
+  {
+    const made = w.CM.alerts.slice(0, w.CM.alerts.length).filter((x) => x.cameraId === cam.id);
+    check(made.every((x) => x.quiet && imported.some((r) => r.id === x.recordId && r.alertTypes.indexOf(x.type) >= 0)), '前からある写真のアラートは、通知しない印を付けてアラートタブに入れる: ' + made.length + '件');
+  }
   check(/フォルダにあった写真 \d+ 枚を、古い順に記録しました/.test(text(w, 'body')), '取り込みが終わったことを知らせる');
   check(!w.CM.importing[cam.id], '取り込み中の表示は終わると消える');
   check($$(w, '.thumb:not(.blank)').length >= 1, '取得した写真が時系列に出る');
@@ -1056,7 +1097,7 @@ async function firstRun() {
       if (n !== ((sorted[i].ledChanges || []).length)) okChanges = false;
     }
     check(okChanges, '点灯・消灯の変化は、時刻がひとつ前の記録と比べて書き直す');
-    check(JSON.stringify(w.CM.alerts) === alertsBefore2, 'アラートの一覧と対応の記録は変えない・新しく作らない');
+    check(JSON.stringify(w.CM.alerts) === alertsBefore2, '前からあるアラートと対応の記録は変えない・二重に作らない');
     check(w.__roLog.length === roBefore, '検査し直しでも、写真のフォルダには何も書かない: ' + w.__roLog.slice(roBefore).join(','));
     check(/今の監視範囲で検査し直しました/.test(text(w, '#banners')) && /写真が元のフォルダにない記録 1 件は飛ばしました/.test(text(w, '#banners')), '終わったら件数を知らせる: ' + text(w, '#banners').slice(0, 120));
     check(!w.CM.rechecking[cam.id] && !w.CM.runtime(cam.id).catching, '終わると、ふだんの見回りに戻る');

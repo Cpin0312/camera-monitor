@@ -24,7 +24,8 @@
     filter: '',
     setFilter: '',
     closedAreas: new Set(),
-    alertFilter: { from: U.ymd(new Date(Date.now() - 6 * 86400000)), to: U.ymd(new Date()), area: '', cam: '', type: '', stage: 'open' },
+    // auto: 期間はいつも「今日までの7日」(開いたままの日をまたいでも、今日に合わせ直す)。期間を自分で変えたら外れる
+    alertFilter: { from: U.ymd(new Date(Date.now() - 6 * 86400000)), to: U.ymd(new Date()), area: '', cam: '', type: '', stage: 'open', auto: true },
     alertSel: null,
     alertPick: new Set(), // 一括更新のためにチェックで選んだアラート
     hist: { cam: '', from: U.ymd(new Date()), to: U.ymd(new Date()), result: '', items: null, shown: 120, sel: new Set(),
@@ -309,7 +310,7 @@
       const st = l.on == null ? 'unk' : l.on ? 'on' : 'off';
       const chg = changedIds && changedIds.indexOf(l.id) >= 0 ? ' chg' : '';
       const tip = l.name + (l.v != null ? ' 明るさ ' + l.v : '') + (l.on == null ? '' : l.on ? ' 点灯' : ' 消灯');
-      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" title="' + esc(tip) + '" style="left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
+      h += '<div class="led-box ' + st + chg + (l.rect.y < 0.08 ? ' tag-below' : '') + '" data-lid="' + esc(l.id) + '" title="' + esc(tip) + '" style=""left:' + pct(l.rect.x) + ';top:' + pct(l.rect.y) + ';width:' + pct(l.rect.w) + ';height:' + pct(l.rect.h) + '">' +
         '<span class="led-tag">' + esc(l.name) + (l.v != null ? ' ' + l.v : '') + '</span></div>';
     });
     return h;
@@ -349,15 +350,93 @@
   }
 
   /* 写真の横に出す、枠ごとの一覧 */
-  function ledListHtml(leds, changes, emptyText) {
+  /* 監視範囲の色(監視範囲の確認の画面の枠と同じ)。点灯は緑、消灯は灰色、測れていないときは橙 */
+  const LED_COL = { on: '#30a46c', off: '#8b95a7', unk: '#f5a524' };
+  function ledColor(v, th) { return v == null ? LED_COL.unk : v > th ? LED_COL.on : LED_COL.off; }
+
+  /* 監視範囲の一覧。監視範囲の確認の画面と、定期撮影・見比べ・記録の詳しい画面・アラートで同じものを使う。
+   * rows: [{ id, name, ev, v, th, on, chg(変化の元の状態, なければ undefined) }]
+   * opts.edit: 確認の画面用(名前・露出・しきい値を変えられる。i は行の番号) */
+  function areaTableHtml(rows, opts) {
+    opts = opts || {};
+    const ed = !!opts.edit;
+    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>露出</th><th>明るさ</th><th>しきい値</th></tr></thead><tbody>' +
+      rows.map((r, i) => {
+        const on = r.on != null ? r.on : r.v == null ? null : r.v > r.th;
+        const ev = ed
+          ? '<td class="ev-cell"><input type="range" data-fe-ev="' + i + '" value="' + S.cleanEv(r.ev) + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" style="width:70px" aria-label="露出(段)">' +
+            '<span class="mono" data-fe-evt="' + i + '">' + S.evText(r.ev) + '</span></td>'
+          : '<td class="mono">' + S.evText(r.ev) + '</td>';
+        const name = ed ? '<input type="text" data-fe-name="' + i + '" value="' + esc(r.name) + '" maxlength="40" style="width:96px" aria-label="名前">'
+          : '<span class="sw" style="border-color:' + ledColor(r.v, r.th) + '"></span>' + esc(r.name);
+        const th = ed ? '<input type="number" data-fe-th="' + i + '" value="' + r.th + '" min="0" max="255" step="1" style="width:64px" aria-label="しきい値(0〜255)">' : (r.th != null ? r.th : '-');
+        const chg = r.chg !== undefined ? ' <span class="chg-note">' + (r.chg === null ? '違う' : CM.ledStateName(r.chg) + 'から変化') + '</span>' : '';
+        return '<tr' + (ed ? ' data-fe-row="' + i + '"' + (i === opts.sel ? ' class="sel"' : '') + ' title="右クリックで消す・大きく出す"'
+          : ' data-lid="' + esc(r.id) + '"' + (r.chg !== undefined ? ' class="chg"' : '') + ' title="マウスを乗せると写真の枠が光ります。ダブルクリック・右クリックで大きく出す"') + '>' +
+          '<td>' + name + '</td>' + ev + '<td' + (ed ? ' data-fe-v="' + i + '"' : '') + '>' + (r.v == null ? '-' : r.v) + ' ' + ledChip(on) + chg + '</td><td>' + th + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  /* 記録の監視範囲(leds)と変化(changes)を一覧にする。diffIds があれば、その範囲を「違う」として色を付ける(見比べ) */
+  function ledListHtml(leds, changes, emptyText, diffIds) {
     if (!leds || !leds.length) return '<div class="muted">' + esc(emptyText || 'この写真では判定していません') + '</div>';
     const chg = {};
-    (changes || []).forEach((c) => { chg[c.id] = c; });
-    return '<table class="list led-list"><thead><tr><th>名前</th><th>明るさ</th><th>しきい値</th><th>状態</th></tr></thead><tbody>' +
-      leds.map((l) => '<tr' + (chg[l.id] ? ' class="chg"' : '') + '><td>' + esc(l.name) + '</td><td>' + (l.v != null ? l.v : '-') + (l.ev ? ' <span class="muted">(露出' + S.evText(l.ev) + ')</span>' : '') + '</td><td>' + (l.th != null ? l.th : '-') + '</td><td>' + ledChip(l.on) +
-        (chg[l.id] ? ' <span class="chg-note">' + CM.ledStateName(chg[l.id].from) + 'から変化</span>' : '') + '</td></tr>').join('') +
-      '</tbody></table>';
+    (changes || []).forEach((c) => { chg[c.id] = c.from; });
+    (diffIds || []).forEach((id) => { if (!(id in chg)) chg[id] = null; });
+    return areaTableHtml(leds.map((l) => ({ id: l.id, name: l.name, ev: l.ev || 0, v: l.v, th: l.th, on: l.on, chg: l.id in chg ? chg[l.id] : undefined })));
   }
+  /* 写真の横に置く監視範囲の一覧(監視範囲の確認の画面の右側と同じ) */
+  function areaSideHtml(leds, changes, diffIds, emptyText) {
+    return '<div class="area-side"><div class="fe-count">監視範囲 ' + ((leds && leds.length) || 0) + ' 個</div>' + ledListHtml(leds, changes, emptyText, diffIds) + '</div>';
+  }
+
+  /* 一覧の行から、写真の上の同じ監視範囲を探す(定期撮影・見比べの列・詳しい画面・アラートの中で) */
+  function areaScope(el) {
+    return el.closest('.cmp-col, .modal, #alertDetail, .shoot') || document;
+  }
+  function areaBoxes(row) {
+    return $$('.led-box', areaScope(row)).filter((b) => b.dataset.lid === row.dataset.lid);
+  }
+  /* 監視範囲を大きく出す: 写真の箱の中で、その範囲が真ん中に来るように拡大する */
+  function zoomToArea(ledBox) {
+    const layer = ledBox.closest('.ovl');
+    const holder = ledBox.closest('.mainimg, .detail-img');
+    if (!layer || !holder) return;
+    const w = holder.clientWidth || 1, h = holder.clientHeight || 1;
+    const lw = layer.offsetWidth || w, lh = layer.offsetHeight || h;
+    const bx = layer.offsetLeft + ledBox.offsetLeft, by = layer.offsetTop + ledBox.offsetTop;
+    const bw = Math.max(1, ledBox.offsetWidth || lw * 0.05), bh = Math.max(1, ledBox.offsetHeight || lh * 0.05);
+    const s = Math.min(ZOOM_MAX, Math.max(1, Math.min(w / (bw * 4), h / (bh * 4))));
+    const z = { s: s, tx: w / 2 - (bx + bw / 2) * s, ty: h / 2 - (by + bh / 2) * s };
+    if (holder.classList.contains('mainimg')) { Object.assign(ui.zoom, z); applyMainZoom(); }
+    else { Object.assign(pzState(holder), z); pzApply(holder); }
+  }
+  (function areaEvents() {
+    const hl = (row, on) => areaBoxes(row).forEach((b) => b.classList.toggle('hl', on));
+    document.addEventListener('mouseover', (e) => {
+      const row = e.target.closest && e.target.closest('table.area-tbl tr[data-lid]');
+      if (row) hl(row, true);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const row = e.target.closest && e.target.closest('table.area-tbl tr[data-lid]');
+      if (row && !(e.relatedTarget && row.contains(e.relatedTarget))) hl(row, false);
+    });
+    document.addEventListener('dblclick', (e) => {
+      const row = e.target.closest && e.target.closest('table.area-tbl tr[data-lid]');
+      if (!row) return;
+      const b = areaBoxes(row)[0];
+      if (b) zoomToArea(b);
+    });
+    document.addEventListener('contextmenu', (e) => {
+      const row = e.target.closest && e.target.closest('table.area-tbl tr[data-lid]');
+      if (!row) return;
+      const boxes = areaBoxes(row);
+      if (!boxes.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      showCtx(e.clientX, e.clientY, [{ label: '大きく出す', run: () => zoomToArea(boxes[0]) },
+        { label: '写真全体に戻す', run: () => { const hd = boxes[0].closest('.mainimg, .detail-img'); if (!hd) return; if (hd.classList.contains('mainimg')) { ui.zoom = { s: 1, tx: 0, ty: 0 }; applyMainZoom(); } else { Object.assign(pzState(hd), { s: 1, tx: 0, ty: 0 }); pzApply(hd); } } }]);
+    }, true);
+  })();
 
   /* ---------- 上の帯・注意の帯・左の列・タブ ---------- */
   const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -432,15 +511,19 @@
         out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'の記録 ' + nt.count + ' 件を' +
           (nt.leds ? '、今の監視範囲で検査し直しました。点灯・消灯が変わった記録は ' + nt.changed + ' 件です。' : '検査し直しました。監視範囲がないので、点灯・消灯の結果を外しました。') +
           (nt.missing ? '写真が元のフォルダにない記録 ' + nt.missing + ' 件は飛ばしました。' : '') +
-          'アラートの一覧と対応の記録は変えていません。</span>' +
+          (nt.made ? '点灯・消灯が変わった記録のうち、アラートがまだなかった ' + nt.made + ' 件をアラートタブに入れました(通知は出していません)。' : '') +
+          '前からあるアラートと対応の記録は変えていません。</span>' +
+          (nt.made ? '<button data-alert-all="' + esc(nt.cameraId) + '">アラートタブで見る</button>' : '') +
           '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
         continue;
       }
       if (nt.kind === 'import') {
         out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'のフォルダにあった写真 ' + nt.count + ' 枚を、古い順に記録しました' +
           (nt.from ? '(' + U.fmtDateTime(nt.from) + '〜' + U.fmtDateTime(nt.to) + ')' : '') + '。' +
-          (nt.alerts ? '<b>アラートの条件に当たった写真が ' + nt.alerts + ' 枚ありました。</b>前からある写真なので、アラートは作らず知らせていません(撮影記録で見られます)。' : 'アラートの条件に当たった写真はありませんでした。') +
+          (nt.alerts ? '<b>アラートの条件に当たった写真が ' + nt.alerts + ' 枚ありました。</b>' +
+            (nt.made != null ? 'アラートタブに ' + nt.made + ' 件入れました(前からある写真なので、通知は出していません)。' : '前からある写真なので、アラートは作らず知らせていません(撮影記録で見られます)。') : 'アラートの条件に当たった写真はありませんでした。') +
           (nt.leds === 0 ? '<b>監視範囲がまだないので、点灯・消灯は調べていません。</b>カメラの編集で監視範囲を描いて保存すると、これまでの記録を検査し直せます。' : '') + '</span>' +
+          (nt.made ? '<button data-alert-all="' + esc(nt.cameraId) + '">アラートタブで見る</button>' : '') +
           '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
         continue;
       }
@@ -540,10 +623,19 @@
     const b = e.target && e.target.closest ? e.target.closest('[data-tick-alert]') : null;
     if (!b) return;
     ui.alertSel = b.dataset.tickAlert;
-    ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = '';
+    ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = ''; ui.alertFilter.auto = false;
     setTab('alert');
   });
   setTimeout(tickNext, 0);
+  /* 「期間を外して見る」「アラートタブで見る」: 期間などの絞り込みを外してアラートタブを出す(値はカメラの番号、または period) */
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-alert-all]') : null;
+    if (!b) return;
+    const f = ui.alertFilter;
+    f.from = ''; f.to = ''; f.auto = false;
+    if (b.dataset.alertAll !== 'period') { f.stage = ''; f.area = ''; f.type = ''; f.cam = CM.camera(b.dataset.alertAll) ? b.dataset.alertAll : ''; }
+    if (ui.tab === 'alert') render(); else setTab('alert');
+  });
 
   function renderSide() {
     const cams = sortedCams();
@@ -663,7 +755,9 @@
       '<span class="hd-meta">最終撮影:' + (lastAt ? ymdHm(lastAt) : '-') + '</span></div>' +
       '<div class="shoot-top">' +
       // 大きな写真の上には、写真と監視範囲の枠だけを出す(名前・明るさは枠にマウスを乗せると出る)。日時や操作は写真の下の帯に置く
-      '<div class="main-col"><div class="mainimg">' + mainBox + '</div>' +
+      '<div class="main-col"><div class="main-row"><div class="mainimg">' + mainBox + '</div>' +
+      (cam.leds && cam.leds.length ? areaSideHtml(rec && rec.result !== 'fail' && rec.leds && rec.leds.length ? rec.leds : rec && rec.result !== 'fail' ? camLeds(cam).map((l) => Object.assign(l, { ev: (cam.leds.find((x) => x.id === l.id) || {}).ev })) : [], rec ? rec.ledChanges : null, null, rec ? 'この写真では判定していません' : '写真がありません') : '') +
+      '</div>' +
       '<div class="main-bar">' +
       (rec ? '<span class="stamp" data-recinfo="' + rec.id + '" title="クリックでこの写真の詳しい結果(監視範囲・前回との差)を開く  ' + esc(rec.file || '') + '">' + ymdHm(rec.taken) + '</span>' : '') +
       '<button class="icon nav l" data-step="-1" title="1つ新しい写真(←キー)"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
@@ -956,10 +1050,11 @@
   }
 
   /* ---------- アラートタブ ---------- */
-  function filteredAlerts() {
+  function filteredAlerts(ignorePeriod) {
     const f = ui.alertFilter;
-    const from = f.from ? U.parseYmd(f.from).getTime() : -Infinity;
-    const to = f.to ? U.parseYmd(f.to).getTime() + 86400000 : Infinity;
+    if (f.auto) { f.from = U.ymd(new Date(Date.now() - 6 * 86400000)); f.to = U.ymd(new Date()); }
+    const from = f.from && !ignorePeriod ? U.parseYmd(f.from).getTime() : -Infinity;
+    const to = f.to && !ignorePeriod ? U.parseYmd(f.to).getTime() + 86400000 : Infinity;
     return CM.alerts.filter((a) => {
       if (a.at < from || a.at >= to) return false;
       const cam = CM.camera(a.cameraId);
@@ -975,6 +1070,10 @@
   async function renderAlert(view) {
     const f = ui.alertFilter;
     const list = filteredAlerts();
+    // 期間の外にあって見えていないアラート(写真の時刻が古いと、期間の外に入る)
+    const outside = filteredAlerts(true).filter((a) => !list.includes(a));
+    const outsideHtml = outside.length ? '<div class="banner notice" style="margin:0 0 10px"><span class="grow">期間の外にアラートが <b>' + outside.length + ' 件</b>あります(写真の時刻で並ぶので、古い写真のアラートは期間の外に入ります。いちばん新しいもの ' +
+      U.fmtDateTime(Math.max(...outside.map((a) => a.at))) + ')。</span><button data-alert-all="period">期間を外して見る</button></div>' : '';
     const sel = CM.alerts.find((a) => a.id === ui.alertSel) || null;
     const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (f.cam === c.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
     // 絞り込みで見えなくなった選択は外す
@@ -993,6 +1092,7 @@
       '<label>種類 <select data-af="type"><option value="">すべて</option>' + S.ALERT_TYPES.map((t) => '<option value="' + t.id + '"' + (f.type === t.id ? ' selected' : '') + '>' + t.name + '</option>').join('') + '</select></label>' +
       '<label>状態 <select data-af="stage"><option value="">すべて</option><option value="open"' + (f.stage === 'open' ? ' selected' : '') + '>対応が終わっていないもの</option>' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (f.stage === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
       '<span class="grow"></span><span class="sel-count">チェック ' + ui.alertPick.size + '件</span><button id="alertPickClear"' + (ui.alertPick.size ? '' : ' disabled') + '>チェックをすべて外す</button><button id="alertBulk"' + (ui.alertPick.size ? '' : ' disabled') + ' title="一覧のチェックで選んだアラートの対応状況をまとめて変えます">選んだアラートを一括更新(' + ui.alertPick.size + ')</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
+      outsideHtml +
       '<div class="split"><div class="panel" style="padding:0;max-height:calc(100vh - 230px);overflow:auto">' +
       (list.length ? '<table class="list alist"><thead><tr><th class="pick"><input type="checkbox" id="alertPickAll" title="表示中をすべて選ぶ・外す" aria-label="すべて選ぶ"' + (shownList.length && shownList.every((a) => ui.alertPick.has(a.id)) ? ' checked' : '') + '></th><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="noimg" style="padding:30px">条件に合うアラートはありません</div>') +
@@ -1180,8 +1280,9 @@
     const ledIds = ledDiffIds(a, b);
     const box = (r) => {
       const c = CM.camera(r.cameraId);
-      return '<div><div class="muted">' + (c ? c.no + ' ' + esc(c.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</div>' +
-        '<div class="detail-img" data-pzlink="cmp"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file) + '"' + ledAttr(r.leds, ledIds) + '></div></div></div>';
+      return '<div class="cmp-col"><div class="muted">' + (c ? c.no + ' ' + esc(c.name) : '') + '  ' + U.fmtDateTime(r.taken) + '</div>' +
+        '<div class="detail-img" data-pzlink="cmp"><div class="noimg" data-cam="' + r.cameraId + '" data-file="' + esc(r.file) + '"' + ledAttr(r.leds, ledIds) + '></div></div>' +
+        (r.leds && r.leds.length ? areaSideHtml(r.leds, null, ledIds.map((x) => x.id)) : '') + '</div>';
     };
     const m = modal('<h2>見比べる</h2><div class="compare">' + box(a) + box(b) + '</div>' +
       '<div class="cmp-info" id="cmpInfo">違う所を調べています…</div>' +
@@ -1869,7 +1970,7 @@
           let label = f.name;
           if (isLed) {
             const v = S.applyEv(brightness(p), f.ev);
-            col = v == null ? '#f5a524' : v > f.threshold ? '#30a46c' : '#8b95a7';
+            col = ledColor(v, f.threshold);
             if (v != null) label += ' ' + v;
           }
           if (i === sel) label += '  ' + p.w + '×' + p.h;
@@ -1935,7 +2036,12 @@
       function renderList() {
         const box = $('.fe-list', root);
         if (!frames.length) { box.innerHTML = '<div class="muted">まだ' + word + 'がありません。写真の上をドラッグしてください。</div>'; return; }
-        box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th>' + (isLed ? '<th>露出</th><th>明るさ</th><th>しきい値</th>' : '') + '</tr></thead><tbody>' +
+        if (isLed) {
+          box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div>' +
+            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold })), { edit: true, sel: sel });
+          return;
+        }
+        box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th></tr></thead><tbody>' +
           frames.map((f, i) => {
             let led = '';
             if (isLed) {
@@ -2444,7 +2550,7 @@
           const nt = (CM.notices || []).find((x) => x.id === act.dataset.nt);
           const newest = nt && nt.alerts.slice().sort((x, y) => y.at - x.at)[0];
           if (newest) ui.alertSel = newest.id;
-          ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = '';
+          ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = ''; ui.alertFilter.auto = false;
           CM.dismissNotice(act.dataset.nt);
           setTab('alert');
         }
@@ -2545,7 +2651,7 @@
       if (btn.id === 'captureNow') { btn.disabled = true; await captureNow(cam.id); return; }
       if (btn.id === 'togglePause') { await togglePause(cam.id); return; }
       if (btn.id === 'editCam') { cameraModal(cam.id); return; }
-      if (btn.dataset.alert) { ui.alertSel = btn.dataset.alert; ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.from = ''; setTab('alert'); return; }
+      if (btn.dataset.alert) { ui.alertSel = btn.dataset.alert; ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.from = ''; ui.alertFilter.auto = false; setTab('alert'); return; }
       // ライブ
       if (btn.dataset.lp) { ui.livePage = Math.max(0, ui.livePage + parseInt(btn.dataset.lp, 10)); render(); return; }
       // アラート
@@ -2589,7 +2695,7 @@
       if (t.id === 'dayPick') { if (t.value) { ui.day = t.value > U.ymd(new Date()) ? U.ymd(new Date()) : t.value; ui.recId = null; ui.thumbPage = 0; render(); } return; }
       if (t.id === 'thumbInterval') { ui.thumbInterval = parseInt(t.value, 10); ui.thumbPage = 0; render(); return; }
       if (t.id === 'liveSplit') { ui.liveSplit = parseInt(t.value, 10); localStorage.setItem('cm.liveSplit', t.value); ui.livePage = 0; render(); return; }
-      if (t.dataset.af) { ui.alertFilter[t.dataset.af] = t.value; render(); return; }
+      if (t.dataset.af) { ui.alertFilter[t.dataset.af] = t.value; if (t.dataset.af === 'from' || t.dataset.af === 'to') ui.alertFilter.auto = false; render(); return; }
       if (t.id === 'histOrder') { ui.hist.order = t.value; localStorage.setItem('cm.histOrder', t.value); render(); return; }
       if (t.dataset.hf) { ui.hist[t.dataset.hf] = t.value; ui.hist.items = null; ui.hist.shown = 120; ui.hist.sel.clear(); render(); return; }
       if (t.dataset.pick) {

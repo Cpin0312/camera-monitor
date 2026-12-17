@@ -890,14 +890,25 @@
       else await saveDay(day);
       if (!late) r.last = rec; // あとから入った古い写真は「最新」にしない
 
-      // 取り込んだ古い写真は、結果を記録に残すだけで、アラートは作らず知らせない(大量に出ないように)
-      if (!(given && given.imported)) for (const type of rec.alertTypes) {
+      if (given && given.imported) {
+        // 取り込んだ古い写真: アラートの一覧には入れるが、知らせない(音・デスクトップ通知・メールは出さない)
+        const b = given.batch;
+        for (const type of rec.alertTypes) {
+          if (type !== 'led') { // 点灯・消灯以外は、写真の時刻で再通知までの間をまとめる(大量に出ないように)
+            const lastAt = b.lastAt[type];
+            if (lastAt != null && rec.taken - lastAt < CM.settings.numbers.renotifyMin * 60000) continue;
+            b.lastAt[type] = rec.taken;
+          }
+          if (await addAlert(cam, rec, type, b)) b.made++;
+        }
+      } else for (const type of rec.alertTypes) {
         // 監視範囲の点灯・消灯は、変わるたびに知らせる(再通知までの間でまとめない)
-        if (type === 'led') { raised.push(await addAlert(cam, rec, type)); continue; }
+        if (type === 'led') { const al = await addAlert(cam, rec, type); if (al) raised.push(al); continue; }
         const lastAt = r.lastNotified[type] || 0;
         if (now - lastAt < CM.settings.numbers.renotifyMin * 60000) continue; // 再通知までの間は新しく作らない
         r.lastNotified[type] = now;
-        raised.push(await addAlert(cam, rec, type));
+        const al = await addAlert(cam, rec, type);
+        if (al) raised.push(al);
       }
     } finally {
       r.busy = false;
@@ -1069,12 +1080,13 @@
     CM.importing[cam.id] = prog;
     CM.emit('change');
     const dirty = new Set();
+    const batch = { months: new Set(), lastAt: {}, made: 0 }; // 取り込みで作ったアラート(月のファイルは最後にまとめて書く)
     let alerts = 0;
     let rec = null;
     try {
       for (let i = 0; i < list.length; i++) {
         if (!CM.camera(cam.id)) break; // 取り込み中にカメラが消された
-        const one = await CM.capture(cam, list[i].key, { file: list[i], at: list[i].key, imported: true, dirty: dirty });
+        const one = await CM.capture(cam, list[i].key, { file: list[i], at: list[i].key, imported: true, dirty: dirty, batch: batch });
         if (one) { rec = one; if (one.alertTypes.length) alerts++; }
         prog.done = i + 1;
         if (prog.done % IMPORT_STEP === 0 || prog.done === list.length) {
@@ -1086,12 +1098,13 @@
       }
     } finally {
       for (const d of dirty) await saveDay(d);
+      for (const m of batch.months) await saveMonth(m);
       r.catching = false;
       delete CM.importing[cam.id];
     }
     r.lastBatch = prog.done;
     CM.notices = CM.notices.filter((x) => !(x.kind === 'import' && x.cameraId === cam.id));
-    CM.notices.push({ id: U.uid('nt'), kind: 'import', cameraId: cam.id, name: cam.name, count: prog.done, alerts: alerts, leds: (cam.leds || []).length,
+    CM.notices.push({ id: U.uid('nt'), kind: 'import', cameraId: cam.id, name: cam.name, count: prog.done, alerts: alerts, made: batch.made, leds: (cam.leds || []).length,
       from: list[0].key, to: list[prog.done - 1] ? list[prog.done - 1].key : list[0].key, at: Date.now() });
     CM.emit('change');
     return rec;
@@ -1100,7 +1113,8 @@
   /* ---------- 検査し直す(監視範囲を変えたあと) ----------
    * このカメラの写真がある記録を古い順に全部、今の監視範囲で測り直す。
    * 写真は読むだけ。記録の点灯・消灯と変化(時刻がひとつ前の記録と比べる)を書き直す。
-   * アラートの一覧と対応の記録は変えず、新しいアラートも知らせも出さない。写真が消えている記録は飛ばして数える。 */
+   * 前からあるアラートと対応の記録は変えない。点灯・消灯が変わった記録でアラートがまだないものは、一覧に入れる(知らせは出さない)。
+   * 写真が消えている記録は飛ばして数える。 */
   CM.rechecking = {};
   CM.recheckCount = async function (camId) {
     let n = 0;
@@ -1129,6 +1143,7 @@
     const leds = cam.leds || [];
     const ledOn = !!(cam.alerts.led && cam.alerts.led.on);
     const dirty = new Set();
+    const batch = { months: new Set(), lastAt: {}, made: 0 };
     let prev = null, missing = 0, changed = 0, last = null, seenMissing = 0;
     const measuredMissing = (m) => { const hit = m !== seenMissing; seenMissing = m; return hit; };
     try {
@@ -1151,6 +1166,7 @@
             const types = (rec.alertTypes || []).filter((t) => t !== 'led');
             if (changes.length && ledOn) types.push('led');
             rec.alertTypes = types;
+            if (changes.length && ledOn && (await addAlert(cam, rec, 'led', batch))) batch.made++; // 同じ記録のアラートがあれば作らない
             prev = toLedMap(cur);
             last = cur;
           }
@@ -1170,12 +1186,13 @@
       }
     } finally {
       for (const d of dirty) await saveDay(d);
+      for (const m of batch.months) await saveMonth(m);
       delete CM.rechecking[cam.id];
       r.catching = false;
     }
     // ふだんの見回りは、今の監視範囲で測った最新の写真と比べて続ける
     r.prevLeds = leds.length && last ? toLedMap(last) : null;
-    const res = { id: U.uid('nt'), kind: 'recheck', cameraId: cam.id, name: cam.name, count: list.length - missing, missing: missing, changed: changed, leds: leds.length, at: Date.now() };
+    const res = { id: U.uid('nt'), kind: 'recheck', cameraId: cam.id, name: cam.name, count: list.length - missing, missing: missing, changed: changed, made: batch.made, leds: leds.length, at: Date.now() };
     CM.notices = CM.notices.filter((x) => !(x.kind === 'recheck' && x.cameraId === cam.id));
     CM.notices.push(res);
     CM.emit('change');
@@ -1235,7 +1252,10 @@
     return CM.settings.stages.find((s) => !s.done) || CM.settings.stages[0];
   }
 
-  async function addAlert(cam, rec, type) {
+  /* アラートを作る。同じ記録・同じ種類のアラートがもうあれば作らず null を返す。
+   * batch があるとき(取り込み・検査し直す)は月のファイルをあとでまとめて書き、知らせない印 quiet を付ける */
+  async function addAlert(cam, rec, type, batch) {
+    if (CM.alerts.some((x) => x.recordId === rec.id && x.type === type)) return null;
     const stage = firstOpenStage();
     const al = {
       id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
@@ -1246,6 +1266,7 @@
       stageId: stage.id,
       history: [{ at: rec.taken, user: '(自動)', stageId: stage.id, memo: '発生' }],
     };
+    if (batch) { al.quiet = true; CM.alerts.push(al); CM.alerts.sort((x, y) => y.at - x.at); batch.months.add(U.ym(new Date(al.at))); return al; }
     CM.alerts.unshift(al);
     await saveMonth(U.ym(new Date(al.at)));
     return al;

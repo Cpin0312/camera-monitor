@@ -558,3 +558,20 @@ table.alerts-t td.act button { background: none; border-color: #5a6578; padding:
 .alert-bar { position: sticky; top: -14px; z-index: 6; }
 .alist thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 .sel-count { color: var(--sub); font-variant-numeric: tabular-nums; }
+
+/* 監視範囲の見せ方を、監視範囲の確認の画面にそろえる(枠は線だけ、点灯は緑・消灯は灰色・測れていないときは橙) */
+.led-box, .led-box.on, .led-box.off { background: none; box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
+.led-box.on { border-color: #30a46c; }
+.led-box.off { border-color: #8b95a7; }
+.led-box.unk { border-color: #f5a524; }
+.led-box.hl { border-width: 3px; border-color: #ffffff; box-shadow: 0 0 0 2px rgba(0,0,0,.6), 0 0 10px rgba(255,255,255,.6); }
+.main-row { display: flex; gap: 10px; flex: 1 1 auto; min-height: 0; }
+.main-row .mainimg { flex: 1 1 auto; min-width: 0; }
+.area-side { width: 300px; flex: 0 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; overflow: auto; font-size: 13px; }
+.cmp-col .area-side { width: auto; margin-top: 2px; }
+.fe-count { color: var(--sub); margin-bottom: 4px; }
+table.area-tbl td { padding: 4px 6px; font-variant-numeric: tabular-nums; }
+table.area-tbl tr[data-lid] { cursor: default; }
+table.area-tbl tr[data-lid]:hover td { background: var(--blue-soft); }
+table.area-tbl tr.chg td { background: rgba(255,210,63,.14); }
+.area-tbl .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
