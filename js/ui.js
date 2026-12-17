@@ -1110,11 +1110,12 @@
       cols += '<div class="tl-col ' + cls + (i % every === 0 ? ' hr' : '') + '"><div class="tl-seg ' + (future ? 'future' : w || '') + (isCur ? ' cur' : '') + '" data-seg="' + i + '" title="' + esc(title) + '">' + mark + '</div>' +
         '<i class="tick"></i><span class="lab">' + (i % every === 0 ? U.hm(new Date(s)) : '') + '</span></div>';
     }
-    return '<div class="panel timeline"><div class="tl-head">' + ICON.book + '<b class="tl-title" data-act="daypop" title="押すと別の日に切り替えられます">撮影タイムライン(' + (isToday ? '本日' : ui.day.replace(/-/g, '/')) + ')</b>' +
-      '<span class="tl-day' + (ui.dayPop || !isToday ? ' open' : '') + '"><button class="icon" data-day="-1" title="前の日">' + ICON.left + '</button>' +
-      '<input type="date" id="dayPick" value="' + ui.day + '">' +
+    // 日付の切り替えはいつも出す。今日のときも「今日」ボタンを置いたまま押せなくするので、日を変えても並びと大きさは変わらない
+    return '<div class="panel timeline"><div class="tl-head">' + ICON.book + '<b class="tl-title">撮影タイムライン(' + (isToday ? '本日' : ui.day.replace(/-/g, '/')) + ')</b>' +
+      '<span class="tl-day open"><span class="tl-day-lab">日付</span><button class="icon" data-day="-1" title="前の日">' + ICON.left + '</button>' +
+      '<input type="date" id="dayPick" value="' + ui.day + '" max="' + U.ymd(new Date()) + '" aria-label="見る日" title="見る日を選びます">' +
       '<button class="icon" data-day="1" title="次の日"' + (isToday ? ' disabled' : '') + '>' + ICON.right + '</button>' +
-      (isToday ? '' : '<button data-day="today">今日</button>') + '</span><span class="grow"></span>' +
+      '<button data-day="today" title="今日に戻る"' + (isToday ? ' disabled' : '') + '>今日</button></span><span class="grow"></span>' +
       '<div class="legend"><span><i class="lg ok">' + ICON.okMark + '</i>正常撮影</span><span><i class="lg alert">' + ICON.alertTri + '</i>アラートあり</span></div></div>' +
       '<div class="tl-cols" style="grid-template-columns:repeat(' + count + ',1fr)">' + cols + '</div></div>';
   }
@@ -2786,7 +2787,6 @@
           setTab('alert', true);
         }
         if (a === 'addcam') guardSource(() => cameraModal(null));
-        if (a === 'daypop') { ui.dayPop = !ui.dayPop; const d = document.querySelector('.tl-day'); if (d) d.classList.toggle('open', ui.dayPop); }
         if (a === 'setup') setupModal();
         if (a === 'store-browser') { await CM.setStorage('browser'); toast('記録の保存先をブラウザの中にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
         if (a === 'store-folder') { await CM.setStorage('folder'); toast('記録の保存先を「' + CM.backend.handle.name + '」にしました', 'info'); ui.draft = JSON.parse(JSON.stringify(CM.settings)); render(); }
@@ -2863,7 +2863,7 @@
       // 定期撮影
       if (btn.dataset.day) {
         if (btn.dataset.day === 'today') ui.day = U.ymd(new Date());
-        else { const d = U.parseYmd(ui.day); d.setDate(d.getDate() + parseInt(btn.dataset.day, 10)); ui.day = U.ymd(d); }
+        else { const d = U.parseYmd(ui.day); d.setDate(d.getDate() + parseInt(btn.dataset.day, 10)); ui.day = U.ymd(d) > U.ymd(new Date()) ? U.ymd(new Date()) : U.ymd(d); }
         ui.recId = null; ui.thumbPage = 0; render(); return;
       }
       if (btn.dataset.step) {

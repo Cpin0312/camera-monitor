@@ -206,7 +206,29 @@ async function demoRun() {
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
   check($$(w, '.thumb:not(.blank)').length > 0, 'サムネイルが出る: ' + $$(w, '.thumb:not(.blank)').length);
   check($$(w, '.tl-seg').length === 24, 'タイムラインが24目盛り');
-  check(!$(w, '.tl-day.open') && !$(w, '.shoot-mid .led-panel') && $$(w, '.shoot-mid > .panel').length === 2, '中段は撮影状況と最近のアラートの2つ、日付の切り替えはふだん出ない');
+  check(!$(w, '.shoot-mid .led-panel') && $$(w, '.shoot-mid > .panel').length === 2, '中段は撮影状況と最近のアラートの2つ');
+  {
+    // 日付の切り替えは、いつも見えている(前の日・日付・次の日・今日)
+    const today = w.CMUtil.ymd(new Date());
+    check(!!$(w, '.tl-day #dayPick') && $(w, '#dayPick').value === today && $(w, '#dayPick').getAttribute('max') === today && !!$(w, '.tl-day [data-day="-1"]') && $(w, '.tl-day [data-day="1"]').disabled && $(w, '.tl-day [data-day="today"]').disabled, '定期撮影に日付の切り替えがいつも出ている(初めは今日、次の日と「今日」は押せない)');
+    const shape0 = $$(w, '.tl-day > *').map((e) => e.tagName + (e.dataset.day || e.id || '')).join(',');
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    const yd = w.CMUtil.ymd(y);
+    $(w, '#dayPick').value = yd; $(w, '#dayPick').dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(300);
+    check(w.CMUI.day === yd && text(w, '.tl-title').indexOf(yd.replace(/-/g, '/')) >= 0 && !$(w, '.tl-day [data-day="today"]').disabled && !$(w, '.tl-day [data-day="1"]').disabled, '日付を選ぶと、その日の記録に切り替わり、「今日」と次の日が押せる');
+    check($$(w, '.tl-day > *').map((e) => e.tagName + (e.dataset.day || e.id || '')).join(',') === shape0 && $$(w, '.tl-seg').length === 24 && $$(w, '.shoot-mid > .panel').length === 2 && !!$(w, '.mainimg'), '日付を変えても、画面の並び(ボタン・目盛り・パネル)は変わらない');
+    click(w, $(w, '.tl-day [data-day="1"]'), '次の日'); await sleep(300);
+    check(w.CMUI.day === today, '次の日で今日に戻る');
+    click(w, $(w, '.tl-day [data-day="1"]'), '次の日(押せない)'); await sleep(200);
+    check(w.CMUI.day === today, '今日より先には進まない');
+    const f = new Date(); f.setDate(f.getDate() + 3);
+    $(w, '#dayPick').value = w.CMUtil.ymd(f); $(w, '#dayPick').dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(300);
+    check(w.CMUI.day === today, '先の日付を選んでも今日になる');
+    click(w, $(w, '.tl-day [data-day="-1"]'), '前の日'); await sleep(300);
+    check(w.CMUI.day === yd, '前の日で1日戻る');
+    click(w, $(w, '.tl-day [data-day="today"]'), '今日'); await sleep(300);
+    check(w.CMUI.day === today, '「今日」で今日に戻る');
+  }
   check($(w, '.main-bar #captureNow') && $(w, '.main-bar #editCam') && !$(w, '.mainimg button') && !$(w, '.mainimg .stamp'), '大きな写真の上は写真と枠だけ。日時・前後・拡大・操作は写真の下の帯にある');
   check($$(w, '.tl-seg.ok, .tl-seg.alert, .tl-seg.fail').length >= 3, '色のついた目盛りがある');
   const firstStamp = text(w, '.stamp');

@@ -503,9 +503,8 @@ table.alerts-t td.act button { background: none; border-color: #5a6578; padding:
 .shoot .timeline { box-shadow: none; padding: 14px 18px 12px; }
 .tl-head { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .tl-head b { font-size: 17px; }
-.tl-title { cursor: pointer; }
-.tl-day { display: none; }
-.tl-day.open { display: inline-flex; }
+.tl-day-lab { font-size: 14px; color: var(--muted, #9aa4b5); margin-right: 2px; }
+.tl-day button[disabled] { opacity: .45; cursor: default; }
 .timeline .legend { font-size: 14px; }
 .timeline .legend i.lg { width: 22px; height: 22px; border-radius: 50%; }
 .timeline .legend i.lg.alert { background: none; border-radius: 0; }
