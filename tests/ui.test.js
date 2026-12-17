@@ -122,6 +122,7 @@ async function demoRun() {
     const dayArr = w.CM.days.get(w.CMUtil.ymd(new Date()));
     const removed = dayArr.filter((x) => x.cameraId === cam.id && x.catchup);
     removed.forEach((x) => dayArr.splice(dayArr.indexOf(x), 1));
+    delete w.CM.seen[cam.id]; // 記録した写真の一覧も作り直させる
     w.CM.settings.numbers.catchupMax = 2;
     const lim = await w.CM.catchUp(cam, 'open');
     w.CM.settings.numbers.catchupMax = 300;
@@ -850,11 +851,44 @@ async function firstRun() {
   click(w, $(w, '.shoot .stamp'), '日時を押す'); await sleep(300);
   check(/前回の写真との比較/.test(text(w, '.modal')), '監視範囲がないと、日時を押した詳しい結果に前回の写真との比較が出る');
   click(w, $(w, '.modal [data-close]'), '閉じる'); await sleep(200);
+  {
+    // 初期設定のあとで、日付の古い写真が中のフォルダにあとから入っても、次の確認で記録する
+    const base = w.CM.camDirs[cam.id];
+    const oldTs = Math.min(...imported.map((x) => x.taken)) - 2 * 86400000;
+    const src = await (await w.__camDir.getFileHandle(inFolder[0])).getFile();
+    const lateFile = new w.File([src], 'late.jpg', { type: src.type, lastModified: oldTs });
+    const fh = { kind: 'file', name: 'late.jpg', getFile: async () => lateFile };
+    const nf = () => { const e = new Error('ない'); e.name = 'NotFoundError'; return e; };
+    const sub = {
+      kind: 'directory', name: 'old',
+      async *entries() { yield ['late.jpg', fh]; },
+      async getFileHandle(n) { if (n === 'late.jpg') return fh; throw nf(); },
+      async getDirectoryHandle() { throw nf(); },
+    };
+    w.CM.camDirs[cam.id] = {
+      kind: 'directory', name: base.name,
+      async *entries() { for await (const e of base.entries()) yield e; yield ['old', sub]; },
+      getFileHandle: (n, o) => base.getFileHandle(n, o),
+      async getDirectoryHandle(n, o) { if (n === 'old') return sub; return base.getDirectoryHandle(n, o); },
+    };
+    const r = w.CM.runtime(cam.id);
+    const lastBefore = r.lastFile && r.lastFile.name;
+    const latestBefore = r.last && r.last.id;
+    await w.CM.check(cam);
+    const day = w.CMUtil.ymd(new Date(oldTs));
+    const hit = w.CM.recordsFor(cam.id, day).filter((x) => x.file === 'old/late.jpg');
+    check(hit.length === 1 && hit[0].taken === oldTs, 'あとから入った古い日付の写真も、次の確認で記録する(中のフォルダでも)');
+    check(hit.length === 1 && hit[0].late, 'その写真の日付の記録になり、あとから入った印が付く');
+    check((r.lastFile && r.lastFile.name) === lastBefore && (r.last && r.last.id) === latestBefore, '古い写真で「最新の写真」は変わらない');
+    await w.CM.check(cam);
+    check(w.CM.recordsFor(cam.id, day).filter((x) => x.file === 'old/late.jpg').length === 1, '同じ写真は2回記録しない');
+    w.CM.camDirs[cam.id] = base;
+  }
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
   check(!$(w, '#cBase') && !$(w, '#regionArea') && !/基準画像|変化を見る範囲|指定範囲の変化/.test(text(w, '.modal')), '編集画面に基準画像と変化を見る範囲はない');
   click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);
   const recs = await w.CMStorage.browserBackend().list('records');
-  check(recs.length === 1, 'ブラウザの中に記録が保存される: ' + recs.join(','));
+  check(recs.length >= 1 && recs.indexOf(w.CMUtil.ymd(new Date()) + '.json') >= 0, 'ブラウザの中に記録が保存される(写真の日付ごと): ' + recs.join(','));
   return w;
 }
 

@@ -400,6 +400,7 @@
   /* 記録とアラートを読む(設定は読まない。設定は設定ファイルだけにある) */
   CM.loadAll = async function () {
     CM.days = new Map();
+    CM.seen = {};
     CM.alerts = [];
     for (const name of (await CM.backend.list('alerts')).sort()) {
       try {
@@ -530,7 +531,7 @@
     await saveCamDirs();
     const r = CM.runtime(camId);
     r.nextDue = null;
-    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; } // 別のフォルダになったら、最新の1枚から始める
+    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; delete CM.seen[camId]; } // 別のフォルダになったら、最新の1枚から始める
     CM.emit('change');
   };
   CM.forgetCamFolder = async function (camId) {
@@ -596,16 +597,9 @@
   }
 
   /* フォルダの中の写真の一覧 [{name, handle}]。name はカメラのフォルダからの場所。
-   * フォルダのすぐ下に写真がなければ、中のフォルダ(日付ごとのフォルダなど)を SUB_DEPTH 段まで探す */
+   * すぐ下の写真に加えて、中のフォルダ(日付ごとのフォルダなど)も SUB_DEPTH 段まで毎回見る */
   const SUB_DEPTH = 3;
   async function imageHandles(dir) {
-    const direct = [];
-    const subs = [];
-    for await (const [name, h] of dir.entries()) {
-      if (h.kind === 'file' && U.isImageName(name)) direct.push({ name: name, handle: h });
-      else if (h.kind === 'directory') subs.push([name, h]);
-    }
-    if (direct.length) return direct;
     const out = [];
     const walk = async (d, prefix, depth) => {
       for await (const [name, h] of d.entries()) {
@@ -613,7 +607,7 @@
         else if (h.kind === 'directory' && depth < SUB_DEPTH) await walk(h, prefix + name + '/', depth + 1);
       }
     };
-    for (const [name, h] of subs) await walk(h, name + '/', 1);
+    await walk(dir, '', 0);
     return out;
   }
   /* 写真の更新日時を読む。数が多いフォルダでも待たされないよう、まとめて読む */
@@ -796,6 +790,8 @@
       result: 'ok', file: null, lastModified: null, reason: null, alertTypes: [], diffs: {},
     };
     if (given && !live) rec[given.imported ? 'imported' : 'catchup'] = true; // imported: カメラを足したときに、フォルダにあった写真を取り込んだ記録
+    const late = !!(given && given.late); // あとから入った古い日付の写真。その前の写真と比べ、今の見回りの続きは変えない
+    if (late) rec.late = true;
     const raised = [];
     try {
       let picked = null;
@@ -807,7 +803,7 @@
         rec.reason = S.FAIL_REASONS.folder;
       }
       if (rec.result !== 'fail') {
-        if (!picked || (r.lastFile && r.lastFile.name === picked.name && r.lastFile.lastModified === picked.lastModified)) {
+        if (!picked || (!late && r.lastFile && r.lastFile.name === picked.name && r.lastFile.lastModified === picked.lastModified)) {
           rec.result = 'fail';
           rec.reason = S.FAIL_REASONS.nonew;
         }
@@ -830,20 +826,29 @@
         rec.file = picked.name;
         rec.lastModified = picked.lastModified;
         rec.taken = photoTime(cam, picked); // 記録は写真の時刻で付ける(昨日の写真なら昨日の記録)
+        // 比べる相手: ふだんはひとつ前に取得した写真。あとから入った写真は、時刻がその前のいちばん近い写真
+        const base = late ? given.base : null;
+        let prevGray = late ? null : r.prevGray;
+        let prevLeds = late ? (base && base.leds ? toLedMap(base.leds) : null) : r.prevLeds;
+        if (late && base && base.file) {
+          const pf = await CM.readSourceFile(cam, base.file);
+          if (pf) { try { prevGray = await toGray(pf); } catch (e) { prevGray = null; } }
+        }
         let gray = null;
         try { gray = await toGray(picked.file); } catch (e) { console.warn('写真を読み取れません', picked.name, e); }
         if (gray) {
-          if (!r.prevGray && r.lastFile) {
+          if (!late && !r.prevGray && r.lastFile) {
             const pf = await CM.readSourceFile(cam, r.lastFile.name);
             if (pf) { try { r.prevGray = await toGray(pf); } catch (e) { r.prevGray = null; } }
           }
+          if (!late) prevGray = r.prevGray;
           const th = n.pixelThreshold;
-          if (r.prevGray) {
-            const d = U.diffPercent(gray, r.prevGray, GW, GH, th);
+          if (prevGray) {
+            const d = U.diffPercent(gray, prevGray, GW, GH, th);
             rec.diffs.change = round1(d);
             if (a.change.on && d >= a.change.sens) rec.alertTypes.push('change');
           }
-          r.prevGray = gray;
+          if (!late) r.prevGray = gray;
         }
         const leds = cam.leds || [];
         if (leds.length) {
@@ -851,23 +856,25 @@
           try { cur = await CM.measureLeds(picked.file, leds); } catch (e) { console.warn('監視範囲を測れません', picked.name, e); }
           if (cur) {
             // 比べる相手はひとつ前に取得できた写真。開き直した直後は、その写真を読み直して測る
-            if (!r.prevLeds && r.lastFile) {
+            if (!late && !r.prevLeds && r.lastFile) {
               const pf = await CM.readSourceFile(cam, r.lastFile.name);
               if (pf) { try { r.prevLeds = toLedMap(await CM.measureLeds(pf, leds)); } catch (e) { r.prevLeds = null; } }
             }
+            if (!late) prevLeds = r.prevLeds;
             rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, v: x.v, th: x.th, on: x.on }));
-            if (r.prevLeds) {
-              const changes = cur.filter((x) => r.prevLeds[x.id] !== undefined && r.prevLeds[x.id] !== x.on)
-                .map((x) => ({ id: x.id, name: x.name, from: r.prevLeds[x.id], to: x.on }));
+            if (prevLeds) {
+              const changes = cur.filter((x) => prevLeds[x.id] !== undefined && prevLeds[x.id] !== x.on)
+                .map((x) => ({ id: x.id, name: x.name, from: prevLeds[x.id], to: x.on }));
               if (changes.length) {
                 rec.ledChanges = changes;
                 if (a.led && a.led.on) rec.alertTypes.push('led');
               }
             }
-            r.prevLeds = toLedMap(cur);
+            if (!late) r.prevLeds = toLedMap(cur);
           }
         }
-        r.lastFile = { name: picked.name, lastModified: picked.lastModified };
+        if (!late) r.lastFile = { name: picked.name, lastModified: picked.lastModified };
+        if (CM.seen[cam.id]) CM.seen[cam.id].add(seenKey(picked.name, picked.lastModified));
         if (rec.alertTypes.length) rec.result = 'alert';
       }
 
@@ -876,7 +883,7 @@
       arr.push(rec);
       if (given && given.dirty) given.dirty.add(day); // 取り込みでは、まとめて書く
       else await saveDay(day);
-      r.last = rec;
+      if (!late) r.last = rec; // あとから入った古い写真は「最新」にしない
 
       // 取り込んだ古い写真は、結果を記録に残すだけで、アラートは作らず知らせない(大量に出ないように)
       if (!(given && given.imported)) for (const type of rec.alertTypes) {
@@ -922,6 +929,53 @@
     return null;
   }
 
+  /* ---------- もう記録した写真の一覧(カメラごと) ----------
+   * 写真の場所と更新日時の組で覚える。日付が古くても、まだ記録していない写真は新しく入った写真として扱う。
+   * 記録から一度だけ作り、そのあとは記録するたびに足す */
+  CM.seen = {};
+  const seenKey = (name, lm) => name + '|' + lm;
+  async function seenIndex(cam) {
+    if (CM.seen[cam.id]) return CM.seen[cam.id];
+    const set = new Set();
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')); } catch (e) { days = []; }
+    for (const d of days) {
+      await CM.loadDay(d);
+      CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) set.add(seenKey(x.file, x.lastModified)); });
+    }
+    CM.seen[cam.id] = set;
+    return set;
+  }
+  CM.seenIndex = seenIndex;
+  /* まだ記録していない写真(古い順) */
+  async function unseenFiles(cam, metas) {
+    const set = await seenIndex(cam);
+    return metas.filter((m) => !set.has(seenKey(m.name, m.lastModified)));
+  }
+  /* その時刻より前で、いちばん近い写真の記録(あとから入った古い写真を、前後の写真と比べるため) */
+  async function recordBefore(cam, t) {
+    const day = U.ymd(new Date(t));
+    let days = [];
+    try { days = (await CM.backend.list('records')).map((n) => n.replace(/\.json$/, '')); } catch (e) { days = []; }
+    days = days.filter((d) => d <= day).sort().reverse();
+    for (const d of days.slice(0, 60)) {
+      await CM.loadDay(d);
+      const hit = CM.recordsFor(cam.id, d).filter((x) => x.file && x.taken < t).sort((a, b) => b.taken - a.taken)[0];
+      if (hit) return hit;
+    }
+    return null;
+  }
+  /* 写真を記録に回す準備。前に記録した写真より古い写真は「あとから入った写真」として、その前の写真と比べる */
+  async function givenFor(cam, m, extra) {
+    const r = CM.runtime(cam.id);
+    const g = Object.assign({ file: m, at: m.key }, extra);
+    if (r.lastFile && m.key < photoTime(cam, r.lastFile)) {
+      g.late = true;
+      g.base = await recordBefore(cam, m.key);
+    }
+    return g;
+  }
+
   /* 1台ぶん。前に記録した写真より新しい写真を古い順に全部調べ、記録とアラートを付ける */
   CM.catchUp = async function (cam, why) {
     const n = CM.settings.numbers;
@@ -934,22 +988,15 @@
       if (!last) return null; // まだ1枚も記録していないカメラは、今からふつうに始める
       let metas;
       try { metas = await listFolder(cam); } catch (e) { return null; }
-      const lastKey = last.lastModified;
-      let list = metas.filter((m) => (lastKey == null || m.key > lastKey) && m.name !== last.name);
-      // もう記録した写真は調べ直さない
-      const done = new Set();
-      for (const d of new Set(list.map((m) => U.ymd(new Date(m.key))))) {
-        await CM.loadDay(d);
-        CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) done.add(x.file); });
-      }
-      list = list.filter((m) => !done.has(m.name));
+      // まだ記録していない写真を全部(日付が古くても、あとから入った写真も)
+      let list = await unseenFiles(cam, metas);
       const found = list.length;
       if (!found) return null;
       if (list.length > max) list = list.slice(-max);
       if (!r.lastFile) r.lastFile = last;
       const raised = [];
       for (const m of list) {
-        await CM.capture(cam, m.key, { file: m, at: m.key, raised: raised });
+        await CM.capture(cam, m.key, await givenFor(cam, m, { raised: raised }));
       }
       return { cameraId: cam.id, name: cam.name, why: why, found: found, checked: list.length, skipped: found - list.length, alerts: raised, from: list[0].key, to: list[list.length - 1].key };
     } finally {
@@ -971,17 +1018,10 @@
     }
     let list = null;
     try {
-      const metas = await listFolder(cam);
-      const lastKey = photoTime(cam, last);
-      list = metas.filter((m) => m.key > lastKey && m.name !== last.name);
-      const done = new Set();
-      for (const d of new Set(list.map((m) => U.ymd(new Date(m.key))))) {
-        await CM.loadDay(d);
-        CM.recordsFor(cam.id, d).forEach((x) => { if (x.file) done.add(x.file); });
-      }
-      list = list.filter((m) => !done.has(m.name));
+      // まだ記録していない写真を全部。日付が古い写真があとから入っても、ここで見つかる
+      list = await unseenFiles(cam, await listFolder(cam));
     } catch (e) { list = null; }
-    // 増えていない・フォルダが開けない・同じ名前で上書きされた写真は、これまでどおり最新の1枚で調べる
+    // 増えていない・フォルダが開けないときは、これまでどおり最新の1枚で調べる(新しい写真なし・取得失敗の記録)
     if (!list || !list.length) { r.lastBatch = 1; return CM.capture(cam, planned); }
     const max = Math.max(1, Math.floor(Number(CM.settings.numbers.catchupMax) || 300));
     if (list.length > max) list = list.slice(-max);
@@ -990,7 +1030,7 @@
     let rec = null;
     try {
       for (const m of list) {
-        const one = await CM.capture(cam, planned, { file: m, at: m.key, live: true });
+        const one = await CM.capture(cam, planned, await givenFor(cam, m, { live: true }));
         if (one) rec = one;
       }
     } finally { r.catching = false; }
@@ -1170,6 +1210,7 @@
       for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
       CM.days = new Map();
       CM.alerts = [];
+      CM.seen = {};
       Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, nonewStreak: 0, lastNotified: {}, last: null }); });
     }
     if (what.settings) {
