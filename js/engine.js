@@ -40,7 +40,7 @@
   CM.stage = (id) => CM.settings.stages.find((s) => s.id === id) || null;
   CM.typeName = (id) => (S.ALERT_TYPES.find((t) => t.id === id) || { name: S.OLD_ALERT_NAMES[id] || id }).name;
   CM.runtime = function (id) {
-    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, lastNotified: {}, busy: false, last: null };
+    if (!CM.rt[id]) CM.rt[id] = { nextDue: null, lastFile: null, prevGray: null, prevLeds: null, blink: null, lastNotified: {}, busy: false, last: null };
     return CM.rt[id];
   };
   CM.setUser = function (name) {
@@ -562,7 +562,7 @@
       const o = old.cameras.find((c) => c.id === cam.id);
       if (!o || o.interval !== cam.interval || o.enabled !== cam.enabled || o.folder !== cam.folder) CM.runtime(cam.id).nextDue = null;
       // 検査枠やしきい値が変わったら、次の取得でひとつ前の写真を測り直してから比べる
-      if (!o || JSON.stringify(o.leds || []) !== JSON.stringify(cam.leds || []) || o.folder !== cam.folder) CM.runtime(cam.id).prevLeds = null;
+      if (!o || JSON.stringify(o.leds || []) !== JSON.stringify(cam.leds || []) || o.folder !== cam.folder) { CM.runtime(cam.id).prevLeds = null; CM.runtime(cam.id).blink = null; }
     }
     await CM.saveSettings();
     if (CM.timer) CM.startScheduler(); // 画面の読み直し間隔が変わったとき
@@ -646,7 +646,7 @@
     await saveCamDirs();
     const r = CM.runtime(camId);
     r.nextDue = null;
-    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; await CM.forgetCache(camId); } // 別のフォルダになったら、最新の1枚から始める
+    if (changed) { r.lastFile = null; r.prevLeds = null; r.blink = null; r.prevGray = null; await CM.forgetCache(camId); } // 別のフォルダになったら、最新の1枚から始める
     CM.emit('change');
   };
   CM.forgetCamFolder = async function (camId) {
@@ -896,6 +896,36 @@
     return cur.filter((x) => prev[x.id] !== undefined && S.ledAlerts(byId[x.id], prev[x.id], x.on))
       .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on }));
   };
+  /* 点滅。点滅を見る監視範囲(l.blink)ごとに、直近 blinkPhotos 枚の点灯・消灯の並びを st に覚え、
+     その中で blinkSwaps 回以上入れ替わったら点滅とする(このとき started に入れ、アラートは1件だけ)。
+     点滅中は、その範囲の入れ替わりごとの点灯・消灯のアラートは出さない。直近の枚数の中で1回も入れ替わらなくなったら点滅は終わり。
+     定期の確認・取り込み・検査し直すで同じものを使う */
+  CM.blinkNums = () => {
+    const n = CM.settings.numbers;
+    const photos = Math.round(U.clampNum(n.blinkPhotos, 3, 50, 6));
+    const swaps = Math.round(U.clampNum(n.blinkSwaps, 2, photos - 1, Math.min(4, photos - 1)));
+    return { photos, swaps };
+  };
+  CM.blinkStep = (st, cur, leds) => {
+    const { photos, swaps } = CM.blinkNums();
+    const byId = {};
+    (leds || []).forEach((l) => { byId[l.id] = l; });
+    st.hist = st.hist || {}; st.on = st.on || {};
+    const started = [], blinking = [];
+    for (const x of cur || []) {
+      const l = byId[x.id];
+      if (!l || !l.blink) { delete st.hist[x.id]; delete st.on[x.id]; continue; }
+      if (x.on == null) { if (st.on[x.id]) blinking.push(x.id); continue; }
+      const h = (st.hist[x.id] = (st.hist[x.id] || []).concat([!!x.on]).slice(-photos));
+      let n = 0;
+      for (let i = 1; i < h.length; i++) if (h[i] !== h[i - 1]) n++;
+      if (!st.on[x.id] && n >= swaps) { st.on[x.id] = true; started.push({ id: x.id, name: x.name, swaps: n, photos: h.length }); }
+      else if (st.on[x.id] && n === 0 && h.length >= photos) delete st.on[x.id];
+      if (st.on[x.id]) blinking.push(x.id);
+    }
+    return { started, blinking };
+  };
+  CM.blinkText = (list) => (list || []).map((b) => b.name + ': 点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
   /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
@@ -991,8 +1021,17 @@
             }
             if (!late) prevLeds = r.prevLeds;
             rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
+            // 点滅(あとから入った古い写真は並びの途中に入るので、ここでは見ない。検査し直すと時刻順に見直す)
+            let blinking = [];
+            if (!late && a.blink && a.blink.on) {
+              if (!r.blink) r.blink = {};
+              const b = CM.blinkStep(r.blink, cur, leds);
+              blinking = b.blinking;
+              if (b.started.length) { rec.blink = b.started; rec.alertTypes.push('blink'); }
+            }
+            if (blinking.length) rec.leds.forEach((x) => { if (blinking.indexOf(x.id) >= 0) x.blink = true; });
             if (prevLeds) {
-              const changes = CM.ledChangesOf(cur, prevLeds, leds);
+              const changes = CM.ledChangesOf(cur, prevLeds, leds).filter((c) => blinking.indexOf(c.id) < 0); // 点滅中の範囲は、入れ替わりごとには知らせない
               if (changes.length) {
                 rec.ledChanges = changes;
                 if (a.led && a.led.on) rec.alertTypes.push('led');
@@ -1018,7 +1057,7 @@
         // 取り込んだ古い写真: アラートの一覧には入れるが、知らせない(音・デスクトップ通知・メールは出さない)
         const b = given.batch;
         for (const type of rec.alertTypes) {
-          if (type !== 'led') { // 点灯・消灯以外は、写真の時刻で再通知までの間をまとめる(大量に出ないように)
+          if (type !== 'led' && type !== 'blink') { // 点灯・消灯・点滅以外は、写真の時刻で再通知までの間をまとめる(大量に出ないように)
             const lastAt = b.lastAt[type];
             if (lastAt != null && rec.taken - lastAt < CM.settings.numbers.renotifyMin * 60000) continue;
             b.lastAt[type] = rec.taken;
@@ -1027,7 +1066,7 @@
         }
       } else for (const type of rec.alertTypes) {
         // 監視範囲の点灯・消灯は、変わるたびに知らせる(再通知までの間でまとめない)
-        if (type === 'led') { const al = await addAlert(cam, rec, type); if (al) raised.push(al); continue; }
+        if (type === 'led' || type === 'blink') { const al = await addAlert(cam, rec, type); if (al) raised.push(al); continue; }
         const lastAt = r.lastNotified[type] || 0;
         if (now - lastAt < CM.settings.numbers.renotifyMin * 60000) continue; // 再通知までの間は新しく作らない
         r.lastNotified[type] = now;
@@ -1605,6 +1644,8 @@
     CM.emit('change');
     const leds = cam.leds || [];
     const ledOn = !!(cam.alerts.led && cam.alerts.led.on);
+    const blinkOn = !!(cam.alerts.blink && cam.alerts.blink.on);
+    const bst = {}; // 点滅を数える並び(古い順に見直す)
     const dirty = new Set();
     const batch = { months: new Set(), lastAt: {}, made: 0 };
     let prev = null, missing = 0, changed = 0, last = null, seenMissing = 0;
@@ -1612,10 +1653,10 @@
     try {
       for (let i = 0; i < list.length; i++) {
         const { rec, day } = list[i];
-        const before = JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.alertTypes, rec.result]);
+        const before = JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.blink || null, rec.alertTypes, rec.result]);
         if (!leds.length) {
-          delete rec.leds; delete rec.ledChanges;
-          rec.alertTypes = (rec.alertTypes || []).filter((t) => t !== 'led');
+          delete rec.leds; delete rec.ledChanges; delete rec.blink;
+          rec.alertTypes = (rec.alertTypes || []).filter((t) => t !== 'led' && t !== 'blink');
         } else {
           const f = await CM.readSourceFile(cam, rec.file);
           let cur = null;
@@ -1623,11 +1664,21 @@
           if (!cur) { missing++; } // 写真がない記録はそのまま。比べる相手は、その前に測れた記録のまま
           else {
             rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
-            const changes = CM.ledChangesOf(cur, prev, leds);
+            let blinking = [];
+            delete rec.blink;
+            if (blinkOn) {
+              const b = CM.blinkStep(bst, cur, leds);
+              blinking = b.blinking;
+              if (b.started.length) rec.blink = b.started;
+            }
+            if (blinking.length) rec.leds.forEach((x) => { if (blinking.indexOf(x.id) >= 0) x.blink = true; });
+            const changes = CM.ledChangesOf(cur, prev, leds).filter((c) => blinking.indexOf(c.id) < 0); // 点滅中の範囲は、入れ替わりごとには数えない
             if (changes.length) { rec.ledChanges = changes; changed++; } else delete rec.ledChanges;
-            const types = (rec.alertTypes || []).filter((t) => t !== 'led');
+            const types = (rec.alertTypes || []).filter((t) => t !== 'led' && t !== 'blink');
+            if (rec.blink) types.push('blink');
             if (changes.length && ledOn) types.push('led');
             rec.alertTypes = types;
+            if (rec.blink && (await addAlert(cam, rec, 'blink', batch))) batch.made++;
             if (changes.length && ledOn && (await addAlert(cam, rec, 'led', batch))) batch.made++; // 同じ記録のアラートがあれば作らない
             prev = toLedMap(cur);
             last = cur;
@@ -1637,7 +1688,7 @@
           if (rec.result !== 'fail') rec.result = rec.alertTypes.length ? 'alert' : 'ok';
           rec.rechecked = Date.now();
         }
-        if (JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.alertTypes, rec.result]) !== before) dirty.add(day);
+        if (JSON.stringify([rec.leds || null, rec.ledChanges || null, rec.blink || null, rec.alertTypes, rec.result]) !== before) dirty.add(day);
         prog.done = i + 1;
         if (prog.done % IMPORT_STEP === 0 || prog.done === list.length) {
           for (const d of dirty) await saveDay(d);
@@ -1654,6 +1705,7 @@
     }
     // ふだんの見回りは、今の監視範囲で測った最新の写真と比べて続ける
     r.prevLeds = leds.length && last ? toLedMap(last) : null;
+    r.blink = leds.length ? bst : null; // 点滅の数え方も、検査し直した並びの続きから
     const res = { id: U.uid('nt'), kind: 'recheck', cameraId: cam.id, name: cam.name, count: list.length - missing, missing: missing, changed: changed, made: batch.made, leds: leds.length, at: Date.now() };
     CM.notices = CM.notices.filter((x) => !(x.kind === 'recheck' && x.cameraId === cam.id));
     CM.notices.push(res);
@@ -1722,8 +1774,8 @@
     const al = {
       id: U.uid('al'), cameraId: cam.id, recordId: rec.id, recordDay: U.ymd(new Date(rec.taken)),
       type: type, at: rec.taken, diff: type === 'fail' ? null : rec.diffs[type],
-      reason: type === 'fail' ? CM.failText(rec) : type === 'led' ? CM.ledChangesText(rec.ledChanges) : null, file: rec.file,
-      leds: type === 'led' ? rec.leds : undefined,
+      reason: type === 'fail' ? CM.failText(rec) : type === 'led' ? CM.ledChangesText(rec.ledChanges) : type === 'blink' ? CM.blinkText(rec.blink) : null, file: rec.file,
+      leds: type === 'led' || type === 'blink' ? rec.leds : undefined,
       ledChanges: type === 'led' ? rec.ledChanges : undefined,
       stageId: stage.id,
       history: [{ at: rec.taken, user: '(自動)', stageId: stage.id, memo: '発生' }],
@@ -1789,7 +1841,7 @@
       for (const dir of ['records', 'alerts']) for (const n of await b.list(dir)) await b.remove(dir + '/' + n);
       CM.days = new Map();
       CM.alerts = [];
-      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, lastNotified: {}, last: null }); });
+      Object.values(CM.rt).forEach((r) => { Object.assign(r, { lastFile: null, prevGray: null, prevLeds: null, blink: null, lastNotified: {}, last: null }); });
     }
     await CM.clearCache(); // 初期化では、このPCのキャッシュも消す
     if (what.settings) {

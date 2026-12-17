@@ -499,6 +499,7 @@ async function demoRun() {
   // 設定
   click(w, $(w, '.tab[data-tab="settings"]'), 'tab settings'); await sleep(300);
   check($$(w, '[data-num]').length >= 14, '数値の設定が並ぶ: ' + $$(w, '[data-num]').length);
+  check($(w, '[data-num="blinkPhotos"]').value === '6' && $(w, '[data-num="blinkSwaps"]').value === '4' && /点滅を見る写真の枚数/.test(text(w, '#view')) && /点滅とする入れ替わりの回数/.test(text(w, '#view')), '設定タブで点滅の枚数(初め6枚)と入れ替わりの回数(初め4回)を変えられる');
   change(w, $(w, '[data-num="recentAlerts"]'), '3', '最近のアラート3');
   check(/保存していない/.test(text(w, '#dirtyNote')), '変更すると「保存していない」と出る');
   click(w, $(w, '.tab[data-tab="shoot"]'), 'タブ移動(未保存)'); await sleep(200);
@@ -913,6 +914,7 @@ async function ledRun() {
   check(!$(w, '[data-fe="sel"]') && !$(w, '[data-fe="del"]') && !$(w, '[data-fe-del="0"]'), '「選んだ監視範囲へ」「選んだ監視範囲を消す」と行の削除ボタンはない');
   check(!/位置と大きさ/.test(text(w, '.fe-tbl thead')), '監視範囲一覧に「位置と大きさ(画素)」の列はない');
   check(/アラーム/.test(text(w, '.fe-tbl thead')) && $$(w, '.fe-tbl select[data-fe-way]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとにアラームの変わり方を選べる');
+  check($$(w, '.fe-tbl input[data-fe-blink]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとに「点滅」を選べる');
   rightClick(w, $(w, 'tr[data-fe-row="0"]'), '一覧の1行目'); await sleep(50);
   check(/大きく出す/.test(text(w, '#ctxRoot')) && /を消す/.test(text(w, '#ctxRoot')), '一覧を右クリックすると「大きく出す」「消す」が出る');
   ctxPick(w, /を消す/, '消す'); await sleep(50);
@@ -1026,9 +1028,16 @@ async function ledRun() {
     if (sel) change(w, sel, 'off', 'アラームを点灯→消灯にする');
     await sleep(100);
   }
+  {
+    const ck = $(w, '#ledTable input[data-led-blink="1"]');
+    check(!!ck && !ck.checked && $$(w, '#ledTable input[data-led-blink]').length === 3 && /点滅/.test(text(w, '#ledTable')), 'カメラの編集の監視範囲ごとに「点滅」の印がある(初めは外れている)');
+    if (ck) change(w, ck, true, '2つ目の監視範囲で点滅を見る');
+    await sleep(100);
+  }
   click(w, $(w, '#cSave'), '保存'); await sleep(400);
   check(w.CM.camera('demo_cam5').leds.length === 3, '保存すると枠が残る');
   check(w.CM.camera('demo_cam5').leds[0].alertOn === 'off' && w.CM.camera('demo_cam5').leds[1].alertOn === 'both', '選んだアラームの変わり方が監視範囲ごとに保存される');
+  check(w.CM.camera('demo_cam5').leds[1].blink === true && w.CM.camera('demo_cam5').leds[0].blink === false, '「点滅」の印も監視範囲ごとに保存される');
   // 知らせ方(一括とカメラごと)
   const N = w.CM.notifyWays;
   check(N(w.CM.camera('demo_cam1')).screen === true, 'ふだんは一括の設定で知らせる');
@@ -1152,6 +1161,71 @@ async function importLedRun() {
       const ch = w.CM.ledChangesOf(cur, prevMap, [{ id: 'a', alertOn: 'on' }, { id: 'b', alertOn: 'on' }]);
       check(ch.length === 1 && ch[0].id === 'b' && ch[0].to === true, '定期の確認でも、選んだ変わり方の範囲だけを変化にする');
       check(w.CM.ledChangesOf(cur, null, []).length === 0 && w.CM.ledChangesOf(cur, prevMap, []).length === 2, '比べる相手がなければ変化なし、設定がなければ両方');
+    }
+    {
+      // 点滅: 「点滅」を選んだ監視範囲が、直近N枚でM回以上入れ替わったら点滅のアラームを1件。点滅中は入れ替わりごとのアラームを出さない
+      const S = w.CMSettings;
+      check(S.ALERT_TYPES.some((t) => t.id === 'blink' && t.name === '監視範囲の点滅') && S.defaultNumbers().blinkPhotos === 6 && S.defaultNumbers().blinkSwaps === 4, '点滅のアラームがあり、初めは直近6枚で4回');
+      check(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).blink === false && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).blink === false && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 }, blink: true }).blink === true, '点滅は初めは見ない。選ぶと設定に残る');
+      check(S.normalize({ cameras: [{ id: 'x', leds: [] }] }).cameras[0].alerts.blink.on === true, '前の版のカメラにも点滅のアラームが入る');
+      {
+        const st = {};
+        const L = [{ id: 'a', blink: true }, { id: 'b' }];
+        const seq = [true, true, false, true, false, true, false];
+        const out = seq.map((on) => w.CM.blinkStep(st, [{ id: 'a', name: 'A', on: on }, { id: 'b', name: 'B', on: !on }], L));
+        check(out.findIndex((o) => o.started.length) === 5 && out.filter((o) => o.started.length).length === 1 && out[5].started[0].swaps === 4, '直近6枚で4回入れ替わった写真で点滅が始まり、知らせは1回だけ');
+        check(out.every((o) => o.blinking.indexOf('b') < 0) && out[6].blinking[0] === 'a', '点滅を選んでいない範囲は点滅にしない。点滅中は点滅のまま');
+        const steady = [false, false, false, false, false, false].map((on) => w.CM.blinkStep(st, [{ id: 'a', name: 'A', on: on }], L));
+        check(steady[3].blinking.length === 1 && steady[4].blinking.length === 0, '直近6枚で1回も入れ替わらなくなったら点滅は終わる');
+      }
+      const ord = fl.map((f) => f.name);
+      const runPattern = async (pattern, nums) => {
+        const nx = JSON.parse(JSON.stringify(w.CM.settings));
+        const cc = nx.cameras.find((x) => x.id === 'imp_cam');
+        cc.leds[0].blink = true; cc.leds[0].alertOn = 'both';
+        Object.assign(nx.numbers, nums);
+        await w.CM.applySettings(nx);
+        w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? pattern[ord.indexOf(blob.name)] : true }));
+        await w.CM.recheck('imp_cam');
+        w.CM.measureLeds = origMeasure;
+        const recs = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file).sort((a, b) => a.taken - b.taken);
+        return recs;
+      };
+      const N = (on) => on;
+      const pa = [true, true, false, true, false, true, false, false, false, false].map(N);
+      const ra = await runPattern(pa, { blinkPhotos: 6, blinkSwaps: 4 });
+      const idx = (f) => ra.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
+      check(ra.length === 10 && idx((r) => r.blink) === '5', '直近6枚で4回入れ替わった写真(6枚目)が点滅の記録になる: ' + idx((r) => r.blink));
+      check(idx((r) => r.ledChanges && r.ledChanges.length) === '2,3,4', '点滅になる前の入れ替わりは点灯・消灯の変化、点滅になってからは変化にしない: ' + idx((r) => r.ledChanges && r.ledChanges.length));
+      check(idx((r) => r.leds[0].blink) === '5,6,7,8,9' && ra[5].alertTypes.indexOf('blink') >= 0 && ra[5].result === 'alert' && ra[6].result === 'ok', '点滅中の記録には印が付き、点滅のアラームは始まりの1枚だけ');
+      const bal = w.CM.alerts.filter((a) => a.cameraId === 'imp_cam' && a.type === 'blink');
+      check(bal.length === 1 && bal[0].recordId === ra[5].id && /点滅\(直近6枚で4回入れ替わり\)/.test(w.CM.alertMessage(bal[0])) && bal[0].leds && bal[0].quiet, '点滅のアラートが1件入る(知らせない): ' + (bal[0] ? w.CM.alertMessage(bal[0]) : ''));
+      const pb = [true, true, false, true, true, true, true, false, true, true];
+      const rb = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 });
+      const idb = (f) => rb.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
+      check(idb((r) => r.blink) === '3,8' && idb((r) => r.ledChanges && r.ledChanges.length) === '2,7', '枚数と回数は設定で変わる(3枚で2回): 点滅 ' + idb((r) => r.blink) + ' / 変化 ' + idb((r) => r.ledChanges && r.ledChanges.length));
+      check(idb((r) => r.leds[0].blink) === '3,4,8,9', '点滅が終わると、また入れ替わりごとに点灯・消灯のアラーム');
+      {
+        const nx = JSON.parse(JSON.stringify(w.CM.settings));
+        nx.cameras.find((x) => x.id === 'imp_cam').alerts.blink.on = false;
+        await w.CM.applySettings(nx);
+        w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? pb[ord.indexOf(blob.name)] : true }));
+        await w.CM.recheck('imp_cam');
+        w.CM.measureLeds = origMeasure;
+        const rc = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file).sort((a, b) => a.taken - b.taken);
+        check(!rc.some((r) => r.blink || r.leds[0].blink) && rc.filter((r) => r.ledChanges && r.ledChanges.length).length === 4, 'カメラの「監視範囲の点滅」を外すと、点滅は見ずに入れ替わりごとの変化になる');
+        const back = JSON.parse(JSON.stringify(w.CM.settings));
+        const bc = back.cameras.find((x) => x.id === 'imp_cam');
+        bc.alerts.blink.on = true; bc.leds[0].blink = false;
+        Object.assign(back.numbers, { blinkPhotos: 6, blinkSwaps: 4 });
+        await w.CM.applySettings(back);
+        w.CM.measureLeds = stubMeasure;
+        await w.CM.recheck('imp_cam');
+        w.CM.measureLeds = origMeasure;
+      }
+      check(w.CM.blinkNums().photos === 6 && w.CM.blinkNums().swaps === 4, '設定の数を使う');
+      w.CM.settings.numbers.blinkSwaps = 9; check(w.CM.blinkNums().swaps === 5, '回数が枚数以上なら、枚数−1回として扱う');
+      w.CM.settings.numbers.blinkSwaps = 4;
     }
     // 期間の外のアラート: 写真の時刻を古くして、期間の外に出す
     als[0].at = Date.now() - 30 * 86400000;

@@ -623,3 +623,7 @@ table.area-tbl tr.sel td { background: var(--blue-soft); font-weight: 600; }
 #alertDetail .led-box.unk .led-tag { color: #f5a524; }
 #alertDetail .led-box.hl .led-tag { color: #ffffff; }
 @media (max-width: 1280px) { .split.alert-split { grid-template-columns: minmax(0, 1fr); } .alert-list, #alertDetail { max-height: none; } }
+
+/* 監視範囲の「点滅」の印 */
+.blink-ck { margin-left: 6px; white-space: nowrap; font-size: 12px; }
+.blink-note { color: #b4580b; }

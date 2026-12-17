@@ -5,6 +5,7 @@
   const ALERT_TYPES = [
     { id: 'change', name: '前回からの大きな変化' },
     { id: 'led', name: '監視範囲の点灯・消灯' },
+    { id: 'blink', name: '監視範囲の点滅' },
   ];
 
   // 前の版にあったアラートの種類。古い記録を表示するときだけ使う
@@ -53,6 +54,8 @@
       sharedReloadSec: 60,   // 共有の設定ファイルを読み直す間隔(秒)
       cachePhotos: 500,      // 写真の控えをこのPCに何枚まで覚えるか(元の写真が読めないときだけ表示に使う。0は覚えない)
       cachePhotoW: 1280,     // 写真の控えの横の画素数(これより大きい写真は縮めて覚える)
+      blinkPhotos: 6,        // 点滅: 直近この枚数の写真で、点灯・消灯の入れ替わりを数える
+      blinkSwaps: 4,         // 点滅: その中でこの回数以上入れ替わったら点滅とする(枚数より少なく)
     };
   }
 
@@ -60,6 +63,7 @@
     return {
       change: { on: false, sens: sens },
       led: { on: true },
+      blink: { on: true }, // 点滅を見るのは、監視範囲で「点滅」を選んだ所だけ
     };
   }
 
@@ -137,6 +141,7 @@
       threshold: LED_DEFAULT_THRESHOLD,
       ev: 0,
       alertOn: 'both',
+      blink: false,
     };
   }
 
@@ -155,6 +160,7 @@
       threshold: Math.min(255, Math.max(0, th)),
       ev: cleanEv(l && l.ev),
       alertOn: cleanAlertOn(l && l.alertOn),
+      blink: !!(l && l.blink),
     };
   }
 
