@@ -854,6 +854,7 @@ async function ledRun() {
   click(w, $(w, '#cLedEdit'), 'もう一度開く'); await sleep(500);
   check(!$(w, '[data-fe="sel"]') && !$(w, '[data-fe="del"]') && !$(w, '[data-fe-del="0"]'), '「選んだ監視範囲へ」「選んだ監視範囲を消す」と行の削除ボタンはない');
   check(!/位置と大きさ/.test(text(w, '.fe-tbl thead')), '監視範囲一覧に「位置と大きさ(画素)」の列はない');
+  check(/アラーム/.test(text(w, '.fe-tbl thead')) && $$(w, '.fe-tbl select[data-fe-way]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとにアラームの変わり方を選べる');
   rightClick(w, $(w, 'tr[data-fe-row="0"]'), '一覧の1行目'); await sleep(50);
   check(/大きく出す/.test(text(w, '#ctxRoot')) && /を消す/.test(text(w, '#ctxRoot')), '一覧を右クリックすると「大きく出す」「消す」が出る');
   ctxPick(w, /を消す/, '消す'); await sleep(50);
@@ -957,12 +958,19 @@ async function ledRun() {
       const all = JSON.parse(w.localStorage.getItem('cm.colw') || '{}');
       const key = Object.keys(all).find((k) => /^led-edit:/.test(k));
       check(t.classList.contains('colr-fixed') && parseFloat(t.querySelector('th').style.width) >= 96, '見出しの右端をドラッグすると幅が変わる: ' + t.querySelector('th').style.width);
-      check(!!key && all[key].length === 6, '変えた幅をこのPCに覚える');
+      check(!!key && all[key].length === 7, '変えた幅をこのPCに覚える');
       w.CM.emit('change'); await sleep(100);
     }
   }
+  {
+    const sel = $(w, '#ledTable select[data-led-way="0"]');
+    check(!!sel && /アラーム/.test(text(w, '#ledTable thead')) && sel.value === 'both' && Array.from(sel.options).map((o) => o.textContent).join('/') === '両方/消灯→点灯/点灯→消灯', 'カメラの編集の監視範囲に「アラーム」の欄があり、両方・消灯→点灯・点灯→消灯から選べる(初めは両方)');
+    if (sel) change(w, sel, 'off', 'アラームを点灯→消灯にする');
+    await sleep(100);
+  }
   click(w, $(w, '#cSave'), '保存'); await sleep(400);
   check(w.CM.camera('demo_cam5').leds.length === 3, '保存すると枠が残る');
+  check(w.CM.camera('demo_cam5').leds[0].alertOn === 'off' && w.CM.camera('demo_cam5').leds[1].alertOn === 'both', '選んだアラームの変わり方が監視範囲ごとに保存される');
   // 知らせ方(一括とカメラごと)
   const N = w.CM.notifyWays;
   check(N(w.CM.camera('demo_cam1')).screen === true, 'ふだんは一括の設定で知らせる');
@@ -1055,6 +1063,38 @@ async function importLedRun() {
     await w.CM.recheck('imp_cam');
     w.CM.measureLeds = origMeasure;
     check(w.CM.alerts.length === old && notified === 0, '検査し直しても、同じ記録のアラートは二重に作らない');
+    {
+      // 監視範囲ごとのアラームの変わり方: ここでの変化は1つ目の範囲の「点灯→消灯」
+      const S = w.CMSettings;
+      check(S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).alertOn === 'both' && S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).alertOn === 'both', '前の版の監視範囲と新しい監視範囲は、初めは「両方」');
+      check(S.ledAlerts({ alertOn: 'both' }, true, false) && S.ledAlerts({ alertOn: 'both' }, false, true) && S.ledAlerts({}, true, false), '「両方」は点灯→消灯も消灯→点灯もアラーム');
+      check(S.ledAlerts({ alertOn: 'on' }, false, true) && !S.ledAlerts({ alertOn: 'on' }, true, false), '「消灯→点灯」は点灯したときだけアラーム');
+      check(S.ledAlerts({ alertOn: 'off' }, true, false) && !S.ledAlerts({ alertOn: 'off' }, false, true), '「点灯→消灯」は消灯したときだけアラーム');
+      check(!S.ledAlerts({ alertOn: 'both' }, true, true) && S.cleanAlertOn('xx') === 'both', '変わらなければアラームなし、知らない値は「両方」');
+      const rerun = async (way) => {
+        const nx = JSON.parse(JSON.stringify(w.CM.settings));
+        nx.cameras.find((x) => x.id === 'imp_cam').leds[0].alertOn = way;
+        await w.CM.applySettings(nx);
+        check(w.CM.camera('imp_cam').leds[0].alertOn === way, '設定に変わり方が残る: ' + way);
+        w.CM.measureLeds = stubMeasure;
+        await w.CM.recheck('imp_cam');
+        w.CM.measureLeds = origMeasure;
+        const recs = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file);
+        return recs.filter((x) => x.ledChanges && x.ledChanges.length && x.result === 'alert' && x.alertTypes.indexOf('led') >= 0);
+      };
+      const ac0 = w.CM.alerts.length;
+      check((await rerun('on')).length === 0, '「消灯→点灯」だけにすると、消えた写真はアラートありにならない(検査し直し)');
+      check(sw[0].result === 'ok' && !sw[0].ledChanges && w.CM.alerts.length === ac0, '消えた記録は正常に戻り、アラートも増えない');
+      const offs = await rerun('off');
+      check(offs.length === 1 && offs[0].id === sw[0].id && offs[0].ledChanges[0].from === true && offs[0].ledChanges[0].to === false, '「点灯→消灯」にすると、消えた写真がアラートありになる');
+      check((await rerun('both')).length === 1, '「両方」に戻すと、前と同じ結果');
+      // 定期の確認・取り込み・検査し直しは同じ CM.ledChangesOf で判断する
+      const cur = [{ id: 'a', name: 'A', on: false }, { id: 'b', name: 'B', on: true }];
+      const prevMap = { a: true, b: false };
+      const ch = w.CM.ledChangesOf(cur, prevMap, [{ id: 'a', alertOn: 'on' }, { id: 'b', alertOn: 'on' }]);
+      check(ch.length === 1 && ch[0].id === 'b' && ch[0].to === true, '定期の確認でも、選んだ変わり方の範囲だけを変化にする');
+      check(w.CM.ledChangesOf(cur, null, []).length === 0 && w.CM.ledChangesOf(cur, prevMap, []).length === 2, '比べる相手がなければ変化なし、設定がなければ両方');
+    }
     // 期間の外のアラート: 写真の時刻を古くして、期間の外に出す
     als[0].at = Date.now() - 30 * 86400000;
     click(w, $(w, '#banners [data-alert-all="imp_cam"]'), 'アラートタブで見る'); await sleep(300);

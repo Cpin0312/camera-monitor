@@ -406,7 +406,7 @@
   function areaTableHtml(rows, opts) {
     opts = opts || {};
     const ed = !!opts.edit;
-    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>露出</th><th>明るさ</th><th>しきい値</th></tr></thead><tbody>' +
+    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>露出</th><th>明るさ</th><th>しきい値</th>' + (ed ? '<th>アラーム</th>' : '') + '</tr></thead><tbody>' +
       rows.map((r, i) => {
         const on = r.on != null ? r.on : r.v == null ? null : r.v > r.th;
         const ev = ed
@@ -419,8 +419,15 @@
         const chg = r.chg !== undefined ? ' <span class="chg-note">' + (r.chg === null ? '違う' : CM.ledStateName(r.chg) + 'から変化') + '</span>' : '';
         return '<tr' + (ed ? ' data-fe-row="' + i + '"' + (i === opts.sel ? ' class="sel"' : '') + ' title="右クリックで消す・大きく出す"'
           : ' data-lid="' + esc(r.id) + '"' + (r.chg !== undefined || (opts.selLid && opts.selLid === r.id) ? ' class="' + (r.chg !== undefined ? 'chg' : '') + (opts.selLid && opts.selLid === r.id ? ' sel' : '') + '"' : '') + ' title=""押すと、写真のこの場所へ移動して大きく出します"') + '>' +
-          '<td>' + name + '</td>' + ev + '<td' + (ed ? ' data-fe-v="' + i + '"' : '') + '>' + (r.v == null ? '-' : r.v) + ' ' + ledChip(on) + chg + '</td><td>' + th + '</td></tr>';
+          '<td>' + name + '</td>' + ev + '<td' + (ed ? ' data-fe-v="' + i + '"' : '') + '>' + (r.v == null ? '-' : r.v) + ' ' + ledChip(on) + chg + '</td><td>' + th + '</td>' +
+          (ed ? '<td>' + alertWaySelect('data-fe-way', i, r.alertOn) + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table>';
+  }
+  /* 監視範囲のアラーム(どの変わり方で出すか)を選ぶ欄。attr は data-fe-way / data-led-way */
+  function alertWaySelect(attr, i, v) {
+    const cur = S.cleanAlertOn(v);
+    return '<select ' + attr + '="' + i + '" aria-label="アラームを出す変わり方" title="この監視範囲が、どう変わったらアラームを出すか">' +
+      S.LED_ALERT_WAYS.map((w) => '<option value="' + w.id + '"' + (w.id === cur ? ' selected' : '') + '>' + w.name + '</option>').join('') + '</select>';
   }
   /* 記録の監視範囲(leds)と変化(changes)を一覧にする。diffIds があれば、その範囲を「違う」として色を付ける(見比べ) */
   function ledListHtml(leds, changes, emptyText, diffIds) {
@@ -1696,7 +1703,7 @@
           (chOn ? '' : '<div class="chg-note" style="margin-top:4px">いまは「前回からの大きな変化」が外れています。監視範囲を使わないなら、上で選んでください。</div>');
         return;
       }
-      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方</th><th>露出</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th></tr></thead><tbody>' +
+      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方</th><th>露出</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th>アラーム</th></tr></thead><tbody>' +
         leds.map((l, i) => {
           const n = ledNow(l);
           return '<tr data-led-row="' + i + '" title="右クリックで消せます"><td><input type="text" data-led-name="' + i + '" value="' + esc(l.name) + '" maxlength="40" style="width:110px" aria-label="監視範囲の名前"></td>' +
@@ -1705,9 +1712,11 @@
             '<input type="number" data-led-evn="' + i + '" value="' + S.cleanEv(l.ev) + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" style="width:60px" aria-label="露出(段)の数"></td>' +
             '<td data-led-v="' + i + '">' + (n.v == null ? '<span class="muted">写真を出すと出ます</span>' : n.v) + '</td>' +
             '<td><input type="number" data-led-th="' + i + '" value="' + l.threshold + '" min="0" max="255" step="1" style="width:76px" aria-label="しきい値(0〜255)"></td>' +
-            '<td data-led-on="' + i + '">' + ledChip(n.on) + '</td></tr>';
+            '<td data-led-on="' + i + '">' + ledChip(n.on) + '</td>' +
+            '<td>' + alertWaySelect('data-led-way', i, l.alertOn) + '</td></tr>';
         }).join('') + '</tbody></table>' +
-        '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。点灯と消灯の明るさが離れるように露出を決め、その間にしきい値を置いてください。写真そのものは変えません。</div>';
+        '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。点灯と消灯の明るさが離れるように露出を決め、その間にしきい値を置いてください。写真そのものは変えません。</div>' +
+        '<div class="muted" style="margin-top:4px">アラームは、監視範囲ごとに「両方」「消灯→点灯」「点灯→消灯」から選べます。選んでいない変わり方では、アラートを出しません。保存すると、これまでの記録にも当てるか聞きます。</div>';
     };
     /* 露出をつまみで動かす間は、表を作り直さずに数と見本だけ変える(つまみをつかんだままにする) */
     const setEvLive = (i, val, fromRange) => {
@@ -1742,6 +1751,10 @@
     });
     m.addEventListener('change', (e) => {
       const el = e.target;
+      if (el.dataset.ledWay != null) {
+        const l = leds[+el.dataset.ledWay];
+        if (l) l.alertOn = S.cleanAlertOn(el.value);
+      }
       if (el.dataset.ledTh != null) {
         const l = leds[+el.dataset.ledTh];
         l.threshold = U.clampNum(el.value, 0, 255, l.threshold);
@@ -1863,7 +1876,7 @@
   }
 
   /* 監視範囲の比べる部分(場所・しきい値・数)。名前だけの変更では検査し直さない */
-  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev)])); }
+  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev), S.cleanAlertOn(l.alertOn)])); }
   /* これまでの記録を、今の監視範囲で検査し直すか聞いて、始める */
   async function offerRecheck(camId, lead) {
     const cam = CM.camera(camId);
@@ -2220,7 +2233,7 @@
         if (!frames.length) { box.innerHTML = '<div class="muted">まだ' + word + 'がありません。写真の上をドラッグしてください。</div>'; return; }
         if (isLed) {
           box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div>' +
-            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold })), { edit: true, sel: sel });
+            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold, alertOn: f.alertOn })), { edit: true, sel: sel });
           return;
         }
         box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th></tr></thead><tbody>' +
@@ -2430,6 +2443,13 @@
           refresh();
         }
         if (el.dataset.feEv != null) { evSnapped = false; refresh(); }
+        if (el.dataset.feWay != null) {
+          const f = frames[+el.dataset.feWay];
+          snap();
+          f.alertOn = S.cleanAlertOn(el.value);
+          changed = true;
+          refresh();
+        }
       });
 
       const start = () => {

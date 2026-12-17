@@ -10,6 +10,21 @@
   // 前の版にあったアラートの種類。古い記録を表示するときだけ使う
   const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化', fail: '取得失敗' };
 
+  /* 監視範囲ごとに、どの変わり方でアラームを出すか。既定は両方(前の版と同じ) */
+  const LED_ALERT_WAYS = [
+    { id: 'both', name: '両方' },
+    { id: 'on', name: '消灯→点灯' },
+    { id: 'off', name: '点灯→消灯' },
+  ];
+  function cleanAlertOn(v) { return v === 'on' || v === 'off' ? v : 'both'; }
+  /* この監視範囲で、from から to への変化がアラームになるか(to が true なら点灯した) */
+  function ledAlerts(l, from, to) {
+    if (from === to) return false;
+    const w = cleanAlertOn(l && l.alertOn);
+    return w === 'both' || (w === 'on' ? to === true : to === false);
+  }
+  function alertOnText(v) { return (LED_ALERT_WAYS.find((x) => x.id === cleanAlertOn(v)) || LED_ALERT_WAYS[0]).name; }
+
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
   const LED_EV_MIN = -3, LED_EV_MAX = 3; // 監視範囲ごとの露出(段)。明るさを 2の露出乗 倍して測る
   function cleanEv(v) { const n = Number(v); if (!isFinite(n)) return 0; return Math.round(Math.min(LED_EV_MAX, Math.max(LED_EV_MIN, n)) * 10) / 10; }
@@ -121,6 +136,7 @@
       rect: rect,
       threshold: LED_DEFAULT_THRESHOLD,
       ev: 0,
+      alertOn: 'both',
     };
   }
 
@@ -138,6 +154,7 @@
       rect: rect,
       threshold: Math.min(255, Math.max(0, th)),
       ev: cleanEv(l && l.ev),
+      alertOn: cleanAlertOn(l && l.alertOn),
     };
   }
 
@@ -180,7 +197,7 @@
     return arr.length ? arr : fallback;
   }
 
-  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_ALERT_WAYS, cleanAlertOn, ledAlerts, alertOnText, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

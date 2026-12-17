@@ -887,6 +887,15 @@
   };
 
   CM.ledStateName = (on) => (on ? '点灯' : '消灯');
+  /* 前の写真(prev: id→点灯か)から変わった監視範囲のうち、その範囲で選んだ変わり方(両方・消灯→点灯・点灯→消灯)だけを返す。
+     選んでいない変わり方は異常にしない(次の比べる相手は今回の状態になる) */
+  CM.ledChangesOf = (cur, prev, leds) => {
+    if (!prev) return [];
+    const byId = {};
+    (leds || []).forEach((l) => { byId[l.id] = l; });
+    return cur.filter((x) => prev[x.id] !== undefined && S.ledAlerts(byId[x.id], prev[x.id], x.on))
+      .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on }));
+  };
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
   /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
@@ -983,8 +992,7 @@
             if (!late) prevLeds = r.prevLeds;
             rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
             if (prevLeds) {
-              const changes = cur.filter((x) => prevLeds[x.id] !== undefined && prevLeds[x.id] !== x.on)
-                .map((x) => ({ id: x.id, name: x.name, from: prevLeds[x.id], to: x.on }));
+              const changes = CM.ledChangesOf(cur, prevLeds, leds);
               if (changes.length) {
                 rec.ledChanges = changes;
                 if (a.led && a.led.on) rec.alertTypes.push('led');
@@ -1491,8 +1499,7 @@
           if (!cur) { missing++; } // 写真がない記録はそのまま。比べる相手は、その前に測れた記録のまま
           else {
             rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
-            const changes = prev ? cur.filter((x) => prev[x.id] !== undefined && prev[x.id] !== x.on)
-              .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on })) : [];
+            const changes = CM.ledChangesOf(cur, prev, leds);
             if (changes.length) { rec.ledChanges = changes; changed++; } else delete rec.ledChanges;
             const types = (rec.alertTypes || []).filter((t) => t !== 'led');
             if (changes.length && ledOn) types.push('led');
