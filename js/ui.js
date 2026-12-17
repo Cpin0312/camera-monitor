@@ -31,6 +31,7 @@
     alertPick: new Set(), // 一括更新のためにチェックで選んだアラート
     hist: { cam: '', from: U.ymd(new Date()), to: U.ymd(new Date()), result: '', items: null, shown: 120, sel: new Set(),
       order: localStorage.getItem('cm.histOrder') || 'new', view: localStorage.getItem('cm.histView') || 'cards' },
+    statsPeriod: localStorage.getItem('cm.statsPeriod') || 'day', // 集計の期間(day/week/month)
     draft: null,
     draftDirty: false,
   };
@@ -1440,6 +1441,64 @@
     hydrate(view);
   }
 
+  /* ---------- 集計 ----------
+   * カメラを1台選び、今日・今週・今月の数を大きな数字と棒グラフで見せる(円グラフは使わない) */
+  const STATS_PERIODS = [['day', '今日'], ['week', '今週'], ['month', '今月']];
+  function statsPct(n, d) { return d ? (Math.round((n / d) * 1000) / 10).toFixed(1) + '%' : '-'; }
+  /* 縦の棒グラフ。items は {label, count, future} */
+  function vbarsHtml(items, color, unit) {
+    const max = Math.max(1, ...items.map((x) => x.count));
+    const dense = items.length > 24;
+    return '<div class="vbars">' + items.map((x) => '<div class="vbar' + (x.future ? ' future' : '') + '" title="' + esc(x.label + ': ' + x.count + unit) + '">' +
+      '<span class="n">' + (x.count ? x.count : '') + '</span><span class="b ' + color + '" style="height:' + Math.round((x.count / max) * 100) + '%"></span></div>').join('') + '</div>' +
+      '<div class="vlabels' + (dense ? ' dense' : '') + '">' + items.map((x) => '<span>' + esc(x.label) + '</span>').join('') + '</div>';
+  }
+  /* 横の棒グラフ。rows は {name, ratio(0〜1), text, color} */
+  function hbarsHtml(rows, emptyText) {
+    if (!rows.length) return '<div class="muted">' + esc(emptyText) + '</div>';
+    return '<div class="hbars">' + rows.map((r) => '<div class="hbar"><span class="nm" title="' + esc(r.name) + '">' + esc(r.name) + '</span>' +
+      '<span class="track"><span class="fill ' + (r.color || '') + '" style="width:' + Math.round(Math.min(1, Math.max(0, r.ratio)) * 100) + '%"></span></span>' +
+      '<span class="tx">' + esc(r.text) + '</span></div>').join('') + '</div>';
+  }
+  async function renderStats(view) {
+    const cam = selectedCam();
+    if (!cam) { view.innerHTML = '<div class="noimg" style="padding:40px">カメラがまだありません。設定タブでカメラを追加してください。</div>'; return; }
+    const period = STATS_PERIODS.some((p) => p[0] === ui.statsPeriod) ? ui.statsPeriod : 'day';
+    const st = await CM.stats(cam.id, period);
+    const wd = ['日', '月', '火', '水', '木', '金', '土'];
+    const dt = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + wd[d.getDay()] + ')'; };
+    const range = period === 'day' ? dt(st.from) : dt(st.from) + ' 〜 ' + dt(st.to - 1);
+    const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (c.id === cam.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
+    const pname = STATS_PERIODS.find((p) => p[0] === period)[1];
+    const areaRate = st.areas.slice().sort((a, b) => b.rate - a.rate || b.alertPhotos - a.alertPhotos)
+      .map((a) => ({ name: a.name, ratio: a.rate, text: statsPct(a.alertPhotos, st.photos) + '(' + a.alertPhotos + '枚)', color: 'yellow' }));
+    const areaOn = st.areas.map((a) => ({ name: a.name, ratio: a.onRate, text: a.measured ? '点灯 ' + statsPct(a.onPhotos, a.measured) + '(' + a.measured + '枚中 ' + a.onPhotos + '枚)' : '測った写真なし', color: 'green' }));
+    const k = st.kinds;
+    const kmax = Math.max(1, k.offOn, k.onOff, k.blinkStart, k.blinkEnd);
+    const kindRows = [['消灯 → 点灯', k.offOn, 'green'], ['点灯 → 消灯', k.onOff, 'gray'], ['点滅の始まり', k.blinkStart, 'blue'], ['点滅の終わり', k.blinkEnd, 'blue']]
+      .map(([n, c, col]) => ({ name: n, ratio: c / kmax, text: c + '回', color: col }));
+    const hours = st.hours.map((c, h) => ({ label: String(h), count: c }));
+    view.innerHTML =
+      '<div class="stats">' +
+      '<div class="panel"><div class="row">' +
+      '<label>カメラ <select id="statsCam">' + camOpts + '</select></label>' +
+      '<span class="seg" role="group" aria-label="期間">' + STATS_PERIODS.map(([v, t]) => '<button data-speriod="' + v + '" class="' + (v === period ? 'on' : '') + '">' + t + '</button>').join('') + '</span>' +
+      '<span class="muted" id="statsRange">' + esc(pname + ': ' + range) + '</span></div></div>' +
+      '<div class="stat-nums">' +
+      '<div class="stat-num alert"><div class="lbl">アラートの件数</div><div class="val" id="statAlerts">' + st.alerts + '<small>件</small></div><div class="note">点滅の始まり・終わりも1件ずつ数えます</div></div>' +
+      '<div class="stat-num"><div class="lbl">検査した写真</div><div class="val" id="statPhotos">' + st.photos + '<small>枚</small></div><div class="note">写真を取り込んで監視範囲を確かめた枚数</div></div>' +
+      '<div class="stat-num alert"><div class="lbl">アラート率</div><div class="val" id="statRate">' + statsPct(st.alertPhotos, st.photos) + '</div><div class="note">アラートが出た写真 ' + st.alertPhotos + '枚 ÷ 検査した写真 ' + st.photos + '枚</div></div>' +
+      '</div>' +
+      '<div class="stats-grid">' +
+      '<div class="panel wide" id="statsCount"><h3>アラートの件数(' + (period === 'day' ? '1時間ごと' : '1日ごと') + ')</h3>' + vbarsHtml(st.buckets, 'yellow', '件') + '</div>' +
+      '<div class="panel" id="statsAreaRate"><h3>監視範囲ごとのアラート率</h3><div class="muted stats-help">その範囲でアラートが出た写真 ÷ 検査した写真。多い順</div>' + hbarsHtml(areaRate, 'このカメラには監視範囲がありません') + '</div>' +
+      '<div class="panel" id="statsAreaOn"><h3>監視範囲ごとの点灯している割合</h3><div class="muted stats-help">点灯と判断した写真 ÷ 測った写真(写真の枚数で数えた割合です)</div>' + hbarsHtml(areaOn, 'このカメラには監視範囲がありません') + '</div>' +
+      '<div class="panel" id="statsKinds"><h3>変わり方の内訳</h3><div class="muted stats-help">アラートになった変わり方の回数(点灯・消灯が何回変わったか)</div>' + hbarsHtml(kindRows, '') + '</div>' +
+      (period === 'day' ? '' : '<div class="panel" id="statsHours"><h3>アラートが多い時間帯</h3><div class="muted stats-help">' + esc(pname) + 'のアラートを0〜23時に分けた合計</div>' + vbarsHtml(hours, 'yellow', '件') + '</div>') +
+      '</div></div>';
+  }
+  ui.renderStats = renderStats;
+
   function findRecord(id) {
     return (ui.hist.items || []).find((r) => r.id === id);
   }
@@ -2703,6 +2762,7 @@
       else if (ui.tab === 'live') renderLive(view);
       else if (ui.tab === 'alert') await renderAlert(view);
       else if (ui.tab === 'history') await renderHistory(view);
+      else if (ui.tab === 'stats') await renderStats(view);
       else if (ui.tab === 'settings') renderSettings(view);
       view.scrollTop = scroll;
     } catch (e) {
@@ -2963,6 +3023,8 @@
       if (btn.id === 'alertBulk') { bulkStageModal(); return; }
       if (btn.id === 'alertPickClear') { ui.alertPick.clear(); render(); return; }
       if (btn.id === 'alertCsv') { if (!(await requirePc('CSVの書き出し'))) return; CM.download('alerts_' + U.ymd(new Date()) + '.csv', CM.alertsCsv(filteredAlerts())); return; }
+      // 集計
+      if (btn.dataset.speriod) { ui.statsPeriod = btn.dataset.speriod; localStorage.setItem('cm.statsPeriod', ui.statsPeriod); render(); return; }
       // 履歴
       if (btn.dataset.view) { const r = findRecord(btn.dataset.view); if (r) showRecordModal(r, ui.hist.sortedList); return; }
       if (btn.id === 'histMore') { ui.hist.shown += 120; render(); return; }
@@ -2992,6 +3054,7 @@
       if (t.id === 'liveSplit') { ui.liveSplit = parseInt(t.value, 10); localStorage.setItem('cm.liveSplit', t.value); ui.livePage = 0; render(); return; }
       if (t.dataset.af) { ui.alertFilter[t.dataset.af] = t.value; if (t.dataset.af === 'from' || t.dataset.af === 'to') ui.alertFilter.auto = false; render(); return; }
       if (t.id === 'histOrder') { ui.hist.order = t.value; localStorage.setItem('cm.histOrder', t.value); render(); return; }
+      if (t.id === 'statsCam') { if (t.value) { ui.camId = t.value; localStorage.setItem('cm.cam', t.value); render(); } return; }
       if (t.dataset.hf) { ui.hist[t.dataset.hf] = t.value; ui.hist.items = null; ui.hist.shown = 120; ui.hist.sel.clear(); render(); return; }
       if (t.dataset.pick) {
         t.checked ? ui.hist.sel.add(t.dataset.pick) : ui.hist.sel.delete(t.dataset.pick);

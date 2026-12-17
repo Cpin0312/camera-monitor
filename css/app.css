@@ -627,3 +627,31 @@ table.area-tbl tr.sel td { background: var(--blue-soft); font-weight: 600; }
 /* 監視範囲の「点滅」の印 */
 .blink-ck { margin-left: 6px; white-space: nowrap; font-size: 12px; }
 .blink-note { color: #b4580b; }
+
+/* 集計タブ */
+.stats { display: flex; flex-direction: column; gap: 12px; }
+.stat-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stat-num { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+.stat-num .lbl { color: var(--sub); font-size: 13px; font-weight: 600; }
+.stat-num .val { font-size: 36px; font-weight: 700; margin-top: 4px; line-height: 1.15; }
+.stat-num .val small { font-size: 15px; font-weight: 400; margin-left: 4px; color: var(--sub); }
+.stat-num .note { color: var(--sub); font-size: 12px; margin-top: 4px; }
+.stat-num.alert .val { color: var(--yellow); }
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stats-grid .wide { grid-column: 1 / -1; }
+.stats-help { font-size: 12px; margin: -4px 0 10px; }
+.vbars { display: flex; align-items: flex-end; gap: 3px; height: 170px; padding-top: 4px; }
+.vbar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.vbar .n { font-size: 11px; line-height: 14px; min-height: 14px; }
+.vbar .b { width: 72%; max-width: 36px; border-radius: 3px 3px 0 0; background: var(--yellow); }
+.vbar.future .b { opacity: 0.3; }
+.vlabels { display: flex; gap: 3px; border-top: 1px solid var(--line); padding-top: 4px; }
+.vlabels span { flex: 1; min-width: 0; text-align: center; font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; }
+.vlabels.dense span { font-size: 10px; }
+.hbars { display: flex; flex-direction: column; gap: 9px; }
+.hbar { display: grid; grid-template-columns: 130px 1fr 170px; align-items: center; gap: 10px; }
+.hbar .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbar .track { background: var(--panel2); border-radius: 4px; height: 16px; overflow: hidden; }
+.hbar .fill { display: block; height: 100%; background: var(--yellow); }
+.hbar .tx { color: var(--sub); font-size: 12px; }
+.fill.green, .b.green { background: var(--green); } .fill.gray, .b.gray { background: #8b95a7; } .fill.blue, .b.blue { background: var(--blue-hi); } .fill.yellow, .b.yellow { background: var(--yellow); }

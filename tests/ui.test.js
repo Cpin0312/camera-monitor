@@ -2207,6 +2207,97 @@ async function naokiFlow() {
   w.close();
 }
 
+async function statsRun() {
+  log('== 集計');
+  const w = makeDom('?demo');
+  await sleep(1500);
+  for (let i = 0; i < 100 && !(w.CM.notices || []).some((x) => x.kind === 'catchup'); i++) await sleep(200);
+  await sleep(600);
+  // 期間: 今日は0時から、今週は月曜から、今月は1日から
+  {
+    const now = new Date(2026, 11, 17, 15, 30).getTime(); // 木曜
+    const d = w.CM.statsRange('day', now), wk = w.CM.statsRange('week', now), mo = w.CM.statsRange('month', now);
+    check(d.from === new Date(2026, 11, 17).getTime() && d.to === new Date(2026, 11, 18).getTime(), '今日は0時から翌0時まで');
+    check(wk.from === new Date(2026, 11, 14).getTime() && wk.to === new Date(2026, 11, 21).getTime(), '今週は月曜(12/14)から日曜まで');
+    check(w.CM.statsRange('week', new Date(2026, 11, 20, 9).getTime()).from === new Date(2026, 11, 14).getTime(), '日曜は前の月曜からの週');
+    check(mo.from === new Date(2026, 11, 1).getTime() && mo.to === new Date(2027, 0, 1).getTime(), '今月は1日から月末まで');
+  }
+  // 数え方(作った記録とアラートで確かめる)
+  {
+    const cam = w.CM.camera('demo_cam1');
+    const keepQ = w.CM.queryRecords, keepA = w.CM.alerts, keepL = cam.leds;
+    const base = new Date(2026, 11, 17).getTime();
+    const H = 3600000;
+    cam.leds = [{ id: 'a', name: '運転' }, { id: 'b', name: '異常' }];
+    const L = (a, b) => [{ id: 'a', name: '運転', on: a }, { id: 'b', name: '異常', on: b }];
+    const recs = [
+      { id: 'r1', cameraId: cam.id, taken: base + 1 * H, file: 'p1.jpg', result: 'ok', alertTypes: [], leds: L(false, false) },
+      { id: 'r2', cameraId: cam.id, taken: base + 2 * H, file: 'p2.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', from: false, to: true }], leds: L(true, false) },
+      { id: 'r3', cameraId: cam.id, taken: base + 2 * H + 60000, file: 'p3.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', from: true, to: false }, { id: 'b', from: false, to: true }], leds: L(false, true) },
+      { id: 'r4', cameraId: cam.id, taken: base + 9 * H, file: 'p4.jpg', result: 'alert', alertTypes: ['blink'], blink: [{ id: 'a', name: '運転', swaps: 4, photos: 6 }], leds: L(true, true) },
+      { id: 'r5', cameraId: cam.id, taken: base + 10 * H, file: 'p5.jpg', result: 'alert', alertTypes: ['blink'], blink: [{ id: 'a', name: '運転', end: true, on: true }], leds: L(true, null) },
+      { id: 'r6', cameraId: cam.id, taken: base + 11 * H, file: null, result: 'fail', alertTypes: [] }, // 写真のない前の版の記録は数えない
+      { id: 'r7', cameraId: cam.id, taken: base - 1 * H, file: 'p0.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', to: true }], leds: L(true, false) }, // 前の日
+    ];
+    w.CM.queryRecords = async (from, to, camId) => recs.filter((r) => r.cameraId === camId && w.CMUtil.ymd(new Date(r.taken)) >= from && w.CMUtil.ymd(new Date(r.taken)) <= to);
+    w.CM.alerts = [
+      { id: 'x1', cameraId: cam.id, type: 'led', recordId: 'r2', at: base + 2 * H },
+      { id: 'x2', cameraId: cam.id, type: 'led', recordId: 'r3', at: base + 2 * H + 60000 },
+      { id: 'x3', cameraId: cam.id, type: 'blink', recordId: 'r4', at: base + 9 * H },
+      { id: 'x4', cameraId: cam.id, type: 'blink', recordId: 'r5', at: base + 10 * H },
+      { id: 'x5', cameraId: 'other', type: 'led', recordId: 'z', at: base + 3 * H },
+      { id: 'x6', cameraId: cam.id, type: 'led', recordId: 'r7', at: base - 1 * H },
+    ];
+    const st = await w.CM.stats(cam.id, 'day', base + 12 * H);
+    check(st.photos === 5 && st.alertPhotos === 4 && st.alerts === 4 && Math.abs(st.rate - 0.8) < 1e-9, '大きな数字: アラート4件(点滅の始まり・終わりも1件ずつ)、検査した写真5枚、アラート率80%: ' + [st.alerts, st.photos, st.alertPhotos].join('/'));
+    check(st.buckets.length === 24 && st.buckets[2].count === 2 && st.buckets[9].count === 1 && st.buckets[10].count === 1 && st.buckets[3].count === 0, '今日は1時間ごとの件数');
+    check(st.buckets[13].future === true && st.buckets[11].future === false, 'まだ来ていない時間は印が付く');
+    const a = st.areas.find((x) => x.id === 'a'), b = st.areas.find((x) => x.id === 'b');
+    check(a.alertPhotos === 4 && Math.abs(a.rate - 0.8) < 1e-9 && b.alertPhotos === 1 && Math.abs(b.rate - 0.2) < 1e-9, '監視範囲ごとのアラート率: 運転 4枚、異常 1枚');
+    check(a.measured === 5 && a.onPhotos === 3 && b.measured === 4 && b.onPhotos === 2, '点灯している割合: 運転 5枚中3枚、異常 4枚中2枚(測れなかった写真は数えない)');
+    check(st.kinds.offOn === 2 && st.kinds.onOff === 1 && st.kinds.blinkStart === 1 && st.kinds.blinkEnd === 1, '変わり方の内訳: 消灯→点灯2、点灯→消灯1、点滅の始まり1、終わり1');
+    check(st.hours[2] === 2 && st.hours.reduce((x, y) => x + y, 0) === 4, '時間帯ごとの合計');
+    const wk = await w.CM.stats(cam.id, 'week', base + 12 * H);
+    check(wk.buckets.length === 7 && wk.buckets[0].label === '12/14(月)' && wk.buckets[3].count === 4 && wk.buckets[2].count === 1 && wk.alerts === 5 && wk.photos === 6, '今週は1日ごと(月曜から): ' + wk.buckets.map((x) => x.count).join(','));
+    const mo = await w.CM.stats(cam.id, 'month', base + 12 * H);
+    check(mo.buckets.length === 31 && mo.buckets[16].count === 4 && mo.buckets[0].label === '1', '今月は1日ごと(31日分)');
+    // 画面(日付は上と同じ日として描く)
+    const keepS = w.CM.stats;
+    w.CM.stats = (id, p) => keepS(id, p, base + 12 * H);
+    w.CMUI.statsPeriod = 'day';
+    click(w, w.document.querySelector('.tab[data-tab="stats"]'), '集計タブ');
+    await sleep(500);
+    const sel = $(w, '#statsCam');
+    if (sel && sel.value !== cam.id) { change(w, sel, cam.id, 'カメラを選ぶ'); await sleep(400); }
+    check(!!$(w, '.tab[data-tab="stats"]') && /集計/.test(text(w, '.tab[data-tab="stats"]')), 'タブに「集計」がある');
+    check($(w, '#statsCam') && $(w, '#statsCam').value === cam.id, 'カメラを選べる');
+    check($$(w, '[data-speriod]').length === 3 && /今日/.test(text(w, '.seg')) && /今週/.test(text(w, '.seg')) && /今月/.test(text(w, '.seg')), '今日・今週・今月を切り替えられる');
+    check($$(w, '.stat-num').length === 3 && /アラートの件数/.test(text(w, '.stat-nums')) && /検査した写真/.test(text(w, '.stat-nums')) && /アラート率/.test(text(w, '.stat-nums')), '上に大きな数字が3つ');
+    check(/^4/.test(text(w, '#statAlerts')) && /^5/.test(text(w, '#statPhotos')) && /80\.0%/.test(text(w, '#statRate')), '大きな数字の値(今日): ' + [text(w, '#statAlerts'), text(w, '#statPhotos'), text(w, '#statRate')].join(' / '));
+    check($$(w, '#statsCount .vbar').length === 24 && /1時間ごと/.test(text(w, '#statsCount')), 'アラートの件数の棒(今日は24本)');
+    const rows = $$(w, '#statsAreaRate .hbar').map((x) => x.textContent);
+    check(rows.length === 2 && /^運転80\.0%\(4枚\)/.test(rows[0]) && /^異常20\.0%\(1枚\)/.test(rows[1]), '監視範囲ごとのアラート率は多い順で%と枚数: ' + rows.join(' | '));
+    check(/点灯 60\.0%\(5枚中 3枚\)/.test(text(w, '#statsAreaOn')), '点灯している割合の棒');
+    check(/消灯 → 点灯2回/.test(text(w, '#statsKinds')) && /点灯 → 消灯1回/.test(text(w, '#statsKinds')) && /点滅の始まり1回/.test(text(w, '#statsKinds')) && /点滅の終わり1回/.test(text(w, '#statsKinds')), '変わり方の内訳の棒');
+    check(!$(w, '#statsHours'), '今日は時間帯の図を出さない(1時間ごとの件数と同じになるため)');
+    check(!$$(w, '#view canvas, #view svg circle').length, '円グラフは使わない');
+    click(w, $(w, '[data-speriod="week"]'), '今週'); await sleep(500);
+    check($$(w, '#statsCount .vbar').length === 7 && /1日ごと/.test(text(w, '#statsCount')) && /^5/.test(text(w, '#statAlerts')), '今週に切り替えると1日ごと');
+    check($$(w, '#statsHours .vbar').length === 24 && /0〜23時/.test(text(w, '#statsHours')), '今週・今月はアラートが多い時間帯の図(24本)');
+    click(w, $(w, '[data-speriod="month"]'), '今月'); await sleep(500);
+    check($$(w, '#statsCount .vbar').length === 31 && w.localStorage.getItem('cm.statsPeriod') === 'month', '今月は31本。選んだ期間は覚える');
+    w.CM.queryRecords = keepQ; w.CM.alerts = keepA; cam.leds = keepL; w.CM.stats = keepS;
+  }
+  // デモの本物の記録でも、写真の枚数が記録と合う
+  {
+    const cam = w.CM.camera('demo_cam1');
+    const st = await w.CM.stats(cam.id, 'day');
+    const n = w.CM.recordsFor(cam.id, w.CMUtil.ymd(new Date())).filter((r) => r.file && r.result !== 'fail').length;
+    check(st.photos === n && st.photos > 0, 'デモの記録で検査した写真の枚数が合う: ' + st.photos + '/' + n);
+  }
+  w.close();
+}
+
 async function perfRun() {
   // 開くたびの読み直しの量を測る(写真が多いフォルダ)。ONLY=perfRun で動かす。PERF_N で写真の枚数
   const N = Number(process.env.PERF_N || 1200);
@@ -2314,6 +2405,7 @@ async function perfRun() {
   try { await legacyRun(); } catch (e) { errors.push('legacyRun: ' + e.stack); }
   try { await naokiFlow(); } catch (e) { errors.push('naokiFlow: ' + e.stack); }
   try { await splitRun(); } catch (e) { errors.push('splitRun: ' + e.stack); }
+  try { await statsRun(); } catch (e) { errors.push('statsRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);

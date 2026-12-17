@@ -603,6 +603,86 @@
     return out.sort((a, b) => b.taken - a.taken);
   };
 
+  /* ---------- 集計 ----------
+   * カメラ1台の今日・今週(月曜から)・今月の数を出す。期間は now を含む日・週・月。
+   * 検査した写真 = 写真がある記録。アラート率 = アラートが出た写真 ÷ 検査した写真。
+   * アラートの件数はアラートの一覧(点滅の始まり・終わりも1件ずつ)から数える */
+  CM.statsRange = function (period, now) {
+    const d = new Date(now || Date.now());
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    let end;
+    if (period === 'week') {
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // 月曜から
+      end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+    } else if (period === 'month') {
+      start.setDate(1);
+      end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    } else end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+    return { from: start.getTime(), to: end.getTime() };
+  };
+
+  CM.stats = async function (camId, period, now) {
+    const cam = CM.camera(camId);
+    const { from, to } = CM.statsRange(period, now);
+    const lastDay = U.ymd(new Date(to - 1));
+    const recs = (await CM.queryRecords(U.ymd(new Date(from)), lastDay, camId)).filter((r) => r.taken >= from && r.taken < to);
+    const photos = recs.filter((r) => r.file && r.result !== 'fail');
+    const alertPhotos = photos.filter((r) => r.result === 'alert').length;
+    const alerts = CM.alerts.filter((a) => a.cameraId === camId && a.at >= from && a.at < to);
+    // アラートの件数の並び(今日は1時間ごと、今週・今月は1日ごと)
+    const buckets = [];
+    if (period === 'day') {
+      for (let h = 0; h < 24; h++) buckets.push({ label: h + '時', from: from + h * 3600000, to: from + (h + 1) * 3600000, count: 0 });
+    } else {
+      const wd = ['日', '月', '火', '水', '木', '金', '土'];
+      for (let t = new Date(from); t.getTime() < to; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
+        const n = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
+        buckets.push({ label: period === 'week' ? (t.getMonth() + 1) + '/' + t.getDate() + '(' + wd[t.getDay()] + ')' : String(t.getDate()), from: t.getTime(), to: n.getTime(), count: 0 });
+      }
+    }
+    const hours = new Array(24).fill(0);
+    for (const a of alerts) {
+      const b = buckets.find((x) => a.at >= x.from && a.at < x.to);
+      if (b) b.count++;
+      hours[new Date(a.at).getHours()]++;
+    }
+    // 監視範囲ごと(今の設定の監視範囲)
+    const leds = (cam && cam.leds) || [];
+    const areas = leds.map((l) => ({ id: l.id, name: l.name, alertPhotos: 0, measured: 0, onPhotos: 0 }));
+    const byId = {};
+    areas.forEach((x) => { byId[x.id] = x; });
+    const kinds = { offOn: 0, onOff: 0, blinkStart: 0, blinkEnd: 0 };
+    for (const r of photos) {
+      const types = r.alertTypes || [];
+      const hit = new Set();
+      if (types.indexOf('led') >= 0) {
+        for (const c of r.ledChanges || []) {
+          hit.add(c.id);
+          if (c.to === true) kinds.offOn++; else if (c.to === false) kinds.onOff++;
+        }
+      }
+      if (types.indexOf('blink') >= 0) {
+        for (const b of r.blink || []) {
+          hit.add(b.id);
+          if (b.end) kinds.blinkEnd++; else kinds.blinkStart++;
+        }
+      }
+      hit.forEach((id) => { if (byId[id]) byId[id].alertPhotos++; });
+      for (const x of r.leds || []) {
+        const a = byId[x.id];
+        if (!a || x.on == null) continue;
+        a.measured++;
+        if (x.on) a.onPhotos++;
+      }
+    }
+    const pct = (n, d) => (d ? n / d : 0);
+    areas.forEach((a) => { a.rate = pct(a.alertPhotos, photos.length); a.onRate = pct(a.onPhotos, a.measured); });
+    return {
+      period, from, to, photos: photos.length, alertPhotos, alerts: alerts.length, rate: pct(alertPhotos, photos.length),
+      buckets: buckets.map((b) => ({ label: b.label, count: b.count, future: b.from > (now || Date.now()) })), hours, areas, kinds,
+    };
+  };
+
   function matchResult(r, result) {
     if (result === 'ok' || result === 'fail') return r.result === result;
     if (result === 'alert') return r.result === 'alert';
