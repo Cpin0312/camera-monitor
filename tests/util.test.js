@@ -79,6 +79,24 @@ test('監視範囲ごとの露出', () => {
   assert.strictEqual(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).ev, 0);
 });
 
+test('監視範囲ごとのコントラスト', () => {
+  assert.strictEqual(S.applyEv(100, 0, 1), 100, '1.0 はそのまま');
+  assert.strictEqual(S.applyEv(100, 0, 2), 72, '真ん中(128)から離れた分を2倍');
+  assert.strictEqual(S.applyEv(200, 0, 2), 255);
+  assert.strictEqual(S.applyEv(100, 1, 2), 255, '露出を掛けてからコントラスト(200→272→255)');
+  assert.strictEqual(S.applyEv(100, 0, 0.5), 114);
+  assert.strictEqual(S.applyEv(150, 2), 255, 'コントラストを渡さなければ今までどおり');
+  assert.strictEqual(S.cleanCt(9), 3);
+  assert.strictEqual(S.cleanCt(0.1), 0.5);
+  assert.strictEqual(S.cleanCt('x'), 1);
+  assert.strictEqual(S.cleanCt(undefined), 1);
+  assert.strictEqual(S.ctText(1.25), '×1.3');
+  assert.strictEqual(S.lightCss(1, 2), 'brightness(2) contrast(2)');
+  assert.strictEqual(S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).ct, 1, '前の版の設定はコントラスト1');
+  assert.strictEqual(S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 }, ct: 1.75 }).ct, 1.8);
+  assert.strictEqual(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).ct, 1);
+});
+
 test('見比べの違う所の枠', () => {
   const W = 64, H = 32;
   const a = new Uint8Array(W * H), b = new Uint8Array(W * H);

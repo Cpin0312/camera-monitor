@@ -29,9 +29,23 @@
   const LED_DEFAULT_THRESHOLD = 128; // 検査枠の明るさ(0〜255)がこれより上なら点灯
   const LED_EV_MIN = -3, LED_EV_MAX = 3; // 監視範囲ごとの露出(段)。明るさを 2の露出乗 倍して測る
   function cleanEv(v) { const n = Number(v); if (!isFinite(n)) return 0; return Math.round(Math.min(LED_EV_MAX, Math.max(LED_EV_MIN, n)) * 10) / 10; }
-  /* 測った明るさ(0〜255)に露出を掛ける。写真そのものは変えず、測った数だけを変える */
-  function applyEv(raw, ev) { if (raw == null) return null; return Math.min(255, Math.max(0, Math.round(raw * Math.pow(2, cleanEv(ev))))); }
   function evText(ev) { const e = cleanEv(ev); return (e > 0 ? '+' : e < 0 ? '−' : '±') + Math.abs(e).toFixed(1); }
+  /* 監視範囲ごとのコントラスト(倍)。1 がそのまま。真ん中の明るさ(128)から離れた分を何倍にするか */
+  const LED_CT_MIN = 0.5, LED_CT_MAX = 3;
+  function cleanCt(v) { if (v == null || v === '') return 1; const n = Number(v); if (!isFinite(n)) return 1; return Math.round(Math.min(LED_CT_MAX, Math.max(LED_CT_MIN, n)) * 10) / 10; }
+  function ctText(ct) { return '×' + cleanCt(ct).toFixed(1); }
+  /* 明るさ(0〜255)に露出を掛けてから、コントラストを掛ける関数。見本の見え方(CSSの brightness → contrast)と同じ順 */
+  function lightFn(ev, ct) {
+    const k = Math.pow(2, cleanEv(ev)), c = cleanCt(ct);
+    return (raw) => {
+      const x = Math.min(255, Math.max(0, raw * k));
+      return Math.min(255, Math.max(0, Math.round((x - 128) * c + 128)));
+    };
+  }
+  /* 測った明るさ(0〜255)に露出とコントラストを掛ける。写真そのものは変えず、測った数だけを変える */
+  function applyEv(raw, ev, ct) { if (raw == null) return null; return lightFn(ev, ct)(raw); }
+  /* 見本の見え方(CSS の filter) */
+  function lightCss(ev, ct) { return 'brightness(' + Math.pow(2, cleanEv(ev)) + ') contrast(' + cleanCt(ct) + ')'; }
 
   function defaultNumbers() {
     return {
@@ -140,6 +154,7 @@
       rect: rect,
       threshold: LED_DEFAULT_THRESHOLD,
       ev: 0,
+      ct: 1,
       alertOn: 'both',
       blink: false,
       blinkEnd: true, // 点滅が終わった時も知らせる(点滅を見る時だけ)
@@ -160,6 +175,7 @@
       rect: rect,
       threshold: Math.min(255, Math.max(0, th)),
       ev: cleanEv(l && l.ev),
+      ct: cleanCt(l && l.ct),
       alertOn: cleanAlertOn(l && l.alertOn),
       blink: !!(l && l.blink),
       blinkEnd: !(l && l.blinkEnd === false),
@@ -205,7 +221,7 @@
     return arr.length ? arr : fallback;
   }
 
-  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_ALERT_WAYS, cleanAlertOn, ledAlerts, alertOnText, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_ALERT_WAYS, cleanAlertOn, ledAlerts, alertOnText, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, LED_CT_MIN, LED_CT_MAX, cleanCt, ctText, lightFn, lightCss, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

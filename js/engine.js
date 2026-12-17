@@ -957,13 +957,49 @@
         let sum = 0;
         for (let i = 0; i < d.length; i += 4) sum += (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
         const raw = Math.round(sum / (w * h));
-        const ev = S.cleanEv(l.ev);
-        const v = S.applyEv(raw, ev); // 露出を掛けた明るさで、しきい値と比べる
-        return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, raw: raw, ev: ev, v: v, th: l.threshold, on: v > l.threshold };
+        const ev = S.cleanEv(l.ev), ct = S.cleanCt(l.ct);
+        const v = S.applyEv(raw, ev, ct); // 露出とコントラストを掛けた明るさで、しきい値と比べる
+        return { id: l.id, name: l.name, rect: { x: r.x, y: r.y, w: r.w, h: r.h }, raw: raw, ev: ev, ct: ct, v: v, th: l.threshold, on: v > l.threshold };
       });
     } finally {
       if (bmp.close) bmp.close();
     }
+  };
+  /* 監視範囲の中の画素ごとの明るさ(0〜255)。明るい所・暗い所を色分けして見せるのに使う(判定は使わない)。
+   * 大きな範囲は、縦横 LUM_MAX 画素ほどに間引く。返すのは { id: { w, h, lum: [明るさ…] } } */
+  const LUM_MAX = 160;
+  CM.ledLums = async function (blob, leds) {
+    const out = {};
+    if (!leds || !leds.length) return out;
+    const bmp = await createImageBitmap(blob);
+    const bw = bmp.width || 640, bh = bmp.height || 480;
+    try {
+      leds.forEach((l) => {
+        const r = l.rect;
+        const x = Math.min(bw - 1, Math.max(0, Math.floor(r.x * bw)));
+        const y = Math.min(bh - 1, Math.max(0, Math.floor(r.y * bh)));
+        const w = Math.max(1, Math.min(bw - x, Math.round(r.w * bw)));
+        const h = Math.max(1, Math.min(bh - y, Math.round(r.h * bh)));
+        const st = Math.max(1, Math.ceil(Math.max(w, h) / LUM_MAX));
+        const ow = Math.max(1, Math.floor(w / st)), oh = Math.max(1, Math.floor(h / st));
+        try {
+          const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(bmp, x, y, w, h, 0, 0, w, h);
+          const d = ctx.getImageData(0, 0, w, h).data;
+          const lum = new Array(ow * oh);
+          for (let yy = 0; yy < oh; yy++) for (let xx = 0; xx < ow; xx++) {
+            const i = ((yy * st) * w + xx * st) * 4;
+            lum[yy * ow + xx] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+          }
+          out[l.id] = { w: ow, h: oh, lum: lum };
+        } catch (e) { /* この範囲は見せない */ }
+      });
+    } finally {
+      if (bmp.close) bmp.close();
+    }
+    return out;
   };
 
   CM.ledStateName = (on) => (on ? '点灯' : '消灯');
@@ -1103,7 +1139,7 @@
               if (pf) { try { r.prevLeds = toLedMap(await CM.measureLeds(pf, leds)); } catch (e) { r.prevLeds = null; } }
             }
             if (!late) prevLeds = r.prevLeds;
-            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, ct: x.ct, v: x.v, th: x.th, on: x.on }));
             // 点滅(あとから入った古い写真は並びの途中に入るので、ここでは見ない。検査し直すと時刻順に見直す)
             let blinking = [];
             if (!late && a.blink && a.blink.on) {
@@ -1747,7 +1783,7 @@
           if (f) { try { cur = await CM.measureLeds(f, leds); } catch (e) { cur = null; } }
           if (!cur) { missing++; } // 写真がない記録はそのまま。比べる相手は、その前に測れた記録のまま
           else {
-            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, v: x.v, th: x.th, on: x.on }));
+            rec.leds = cur.map((x) => ({ id: x.id, name: x.name, rect: x.rect, raw: x.raw, ev: x.ev, ct: x.ct, v: x.v, th: x.th, on: x.on }));
             let blinking = [];
             delete rec.blink;
             if (blinkOn) {

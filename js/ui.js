@@ -365,7 +365,7 @@
 
   /* カメラに置いた監視範囲(判定していない写真でも、枠の場所だけは見せる) */
   function camLeds(cam) {
-    return (cam.leds || []).map((l) => ({ id: l.id, name: l.name, rect: l.rect, v: null, th: l.threshold, on: null }));
+    return (cam.leds || []).map((l) => ({ id: l.id, name: l.name, rect: l.rect, ev: l.ev, ct: l.ct, v: null, th: l.threshold, on: null }));
   }
 
   /* 写真の箱に付ける data-leds / data-changed */
@@ -400,6 +400,32 @@
   /* 監視範囲の色(監視範囲の確認の画面の枠と同じ)。点灯は緑、消灯は灰色、測れていないときは橙 */
   const LED_COL = { on: '#30a46c', off: '#8b95a7', unk: '#f5a524' };
   function ledColor(v, th) { return v == null ? LED_COL.unk : v > th ? LED_COL.on : LED_COL.off; }
+  /* 明るい所・暗い所の色分け。露出とコントラストを掛けた画素の明るさが、しきい値より上なら緑、以下なら濃い灰色で塗る。
+   * pix: { w, h, lum: [画素ごとの明るさ] }。返すのは明るい画素の割合(0〜1)。判定は今までどおり範囲全体の平均で決める */
+  const MAP_ON = [95, 211, 141], MAP_OFF = [34, 41, 56];
+  function paintLightMap(cv, pix, ev, ct, th) {
+    if (!cv || !pix || !pix.lum || !pix.lum.length) return null;
+    const f = S.lightFn(ev, ct);
+    cv.width = pix.w; cv.height = pix.h;
+    let on = 0, img = null, c = null;
+    try { c = cv.getContext('2d'); img = c && c.createImageData ? c.createImageData(pix.w, pix.h) : null; } catch (e) { img = null; }
+    for (let i = 0; i < pix.lum.length; i++) {
+      const b = f(pix.lum[i]) > th;
+      if (b) on++;
+      if (img) { const col = b ? MAP_ON : MAP_OFF, k = i * 4; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
+    }
+    if (img) { try { c.putImageData(img, 0, 0); } catch (e) { /* 色分けは出せないが割合は出す */ } }
+    return on / pix.lum.length;
+  }
+  function shareText(s) { return s == null ? '' : '明るい ' + Math.round(s * 100) + '%'; }
+  /* 露出とコントラストのつまみ(縦に並べる)。pre は data-fe / data-led、i は行の番号。withNum なら数を入れる欄も出す */
+  function lightCtl(pre, i, ev, ct, withNum) {
+    const e = S.cleanEv(ev), c = S.cleanCt(ct);
+    return '<div class="lt-row"><span class="lt-l">露出</span><input type="range" ' + pre + '-ev="' + i + '" value="' + e + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" aria-label="露出(段)">' +
+      (withNum ? '<input type="number" ' + pre + '-evn="' + i + '" value="' + e + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" aria-label="露出(段)の数">' : '<span class="mono" ' + pre + '-evt="' + i + '">' + S.evText(e) + '</span>') + '</div>' +
+      '<div class="lt-row"><span class="lt-l">コントラスト</span><input type="range" ' + pre + '-ct="' + i + '" value="' + c + '" min="' + S.LED_CT_MIN + '" max="' + S.LED_CT_MAX + '" step="0.1" aria-label="コントラスト(倍)">' +
+      (withNum ? '<input type="number" ' + pre + '-ctn="' + i + '" value="' + c + '" min="' + S.LED_CT_MIN + '" max="' + S.LED_CT_MAX + '" step="0.1" aria-label="コントラスト(倍)の数">' : '<span class="mono" ' + pre + '-ctt="' + i + '">' + S.ctText(c) + '</span>') + '</div>';
+  }
 
   /* 監視範囲の一覧。監視範囲の確認の画面と、定期撮影・見比べ・記録の詳しい画面・アラートで同じものを使う。
    * rows: [{ id, name, ev, v, th, on, chg(変化の元の状態, なければ undefined) }]
@@ -407,13 +433,12 @@
   function areaTableHtml(rows, opts) {
     opts = opts || {};
     const ed = !!opts.edit;
-    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>露出</th><th>明るさ</th><th>しきい値</th>' + (ed ? '<th>アラーム</th>' : '') + '</tr></thead><tbody>' +
+    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>' + (ed ? '露出・コントラスト' : '露出') + '</th><th>明るさ</th><th>しきい値</th>' + (ed ? '<th>アラーム</th>' : '') + '</tr></thead><tbody>' +
       rows.map((r, i) => {
         const on = r.on != null ? r.on : r.v == null ? null : r.v > r.th;
         const ev = ed
-          ? '<td class="ev-cell"><input type="range" data-fe-ev="' + i + '" value="' + S.cleanEv(r.ev) + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" style="width:70px" aria-label="露出(段)">' +
-            '<span class="mono" data-fe-evt="' + i + '">' + S.evText(r.ev) + '</span></td>'
-          : '<td class="mono">' + S.evText(r.ev) + '</td>';
+          ? '<td class="ev-cell">' + lightCtl('data-fe', i, r.ev, r.ct, false) + '</td>'
+          : '<td class="mono">' + S.evText(r.ev) + (S.cleanCt(r.ct) !== 1 ? '<br><span class="muted">' + S.ctText(r.ct) + '</span>' : '') + '</td>';
         const name = ed ? '<input type="text" data-fe-name="' + i + '" value="' + esc(r.name) + '" maxlength="40" style="width:96px" aria-label="名前">'
           : '<span class="sw" style="border-color:' + ledColor(r.v, r.th) + '"></span>' + esc(r.name);
         const th = ed ? '<input type="number" data-fe-th="' + i + '" value="' + r.th + '" min="0" max="255" step="1" style="width:64px" aria-label="しきい値(0〜255)">' : (r.th != null ? r.th : '-');
@@ -442,7 +467,7 @@
     const chg = {};
     (changes || []).forEach((c) => { chg[c.id] = c.from; });
     (diffIds || []).forEach((id) => { if (!(id in chg)) chg[id] = null; });
-    return areaTableHtml(leds.map((l) => ({ id: l.id, name: l.name, ev: l.ev || 0, v: l.v, th: l.th, on: l.on, blink: !!l.blink, chg: l.id in chg ? chg[l.id] : undefined })), { selLid: diffIds ? null : ui.areaSelLid });
+    return areaTableHtml(leds.map((l) => ({ id: l.id, name: l.name, ev: l.ev || 0, ct: l.ct, v: l.v, th: l.th, on: l.on, blink: !!l.blink, chg: l.id in chg ? chg[l.id] : undefined })), { selLid: diffIds ? null : ui.areaSelLid });
   }
   /* 写真の横に置く監視範囲の一覧(監視範囲の確認の画面の右側と同じ) */
   function areaSideHtml(leds, changes, diffIds, emptyText) {
@@ -1783,24 +1808,33 @@
     let leds = (cam.leds || []).map((l) => Object.assign({}, l, { rect: Object.assign({}, l.rect) }));
     let ledFile = null;
     let ledMeas = {};
+    let ledLum = {}; // 監視範囲ごとの画素の明るさ(明るい所・暗い所の色分け用)
     let ledUrl = null, ledName = '';
     const remeasure = async () => {
       ledMeas = {};
+      ledLum = {};
       if (!ledFile || !leds.length) return;
       try { (await CM.measureLeds(ledFile, leds)).forEach((r) => { ledMeas[r.id] = r; }); } catch (e) { ledMeas = {}; }
+      try { ledLum = await CM.ledLums(ledFile, leds); } catch (e) { ledLum = {}; }
     };
     const ledNow = (l) => {
       const ms = ledMeas[l.id];
       if (!ms) return { v: null, on: null };
-      const v = S.applyEv(ms.raw != null ? ms.raw : ms.v, l.ev); // 露出を変えたら、測り直さずにすぐ出す
+      const v = S.applyEv(ms.raw != null ? ms.raw : ms.v, l.ev, l.ct); // 露出・コントラストを変えたら、測り直さずにすぐ出す
       return { v: v, on: v > l.threshold };
     };
-    /* 監視範囲の部分だけを、露出を掛けた明るさで見せる小さな見本 */
+    /* 監視範囲の部分だけを、露出とコントラストを掛けた明るさで見せる小さな見本。右は明るい所(緑)と暗い所(濃い灰色)の色分け */
     const evTile = (l) => {
       if (!ledUrl) return '<span class="muted">-</span>';
       const r = l.rect;
       const bx = r.w < 1 ? (r.x / (1 - r.w)) * 100 : 0, by = r.h < 1 ? (r.y / (1 - r.h)) * 100 : 0;
-      return '<div class="ev-tile" data-ev-tile="' + l.id + '" style="background-image:url(' + ledUrl + ');background-size:' + (100 / Math.max(r.w, 0.001)) + '% ' + (100 / Math.max(r.h, 0.001)) + '%;background-position:' + bx + '% ' + by + '%;filter:brightness(' + Math.pow(2, S.cleanEv(l.ev)) + ')"></div>';
+      return '<div class="ev-tile" data-ev-tile="' + l.id + '" style="background-image:url(' + ledUrl + ');background-size:' + (100 / Math.max(r.w, 0.001)) + '% ' + (100 / Math.max(r.h, 0.001)) + '%;background-position:' + bx + '% ' + by + '%;filter:' + S.lightCss(l.ev, l.ct) + '"></div>' +
+        '<canvas class="ev-tile map-tile" data-lt-map="' + l.id + '" width="1" height="1" title="明るい所(緑)と暗い所(濃い灰色)。露出とコントラストを掛けた画素ごとの明るさを、しきい値と比べて塗っています"></canvas>';
+    };
+    const drawMap = (l) => {
+      const cv = $('[data-lt-map="' + l.id + '"]', m), sh = $('[data-lt-share="' + l.id + '"]', m);
+      const s = paintLightMap(cv, ledLum[l.id], l.ev, l.ct, l.threshold);
+      if (sh) sh.textContent = shareText(s);
     };
     const renderLedTable = () => {
       const box = $('#ledTable', m);
@@ -1810,35 +1844,38 @@
           (chOn ? '' : '<div class="chg-note" style="margin-top:4px">いまは「前回からの大きな変化」が外れています。監視範囲を使わないなら、上で選んでください。</div>');
         return;
       }
-      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方</th><th>露出</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th>アラーム</th></tr></thead><tbody>' +
+      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方・明暗</th><th>露出・コントラスト</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th>アラーム</th></tr></thead><tbody>' +
         leds.map((l, i) => {
           const n = ledNow(l);
           return '<tr data-led-row="' + i + '" title="右クリックで消せます"><td><input type="text" data-led-name="' + i + '" value="' + esc(l.name) + '" maxlength="40" style="width:110px" aria-label="監視範囲の名前"></td>' +
-            '<td>' + evTile(l) + '</td>' +
-            '<td class="ev-cell"><input type="range" data-led-ev="' + i + '" value="' + S.cleanEv(l.ev) + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" aria-label="露出(段)">' +
-            '<input type="number" data-led-evn="' + i + '" value="' + S.cleanEv(l.ev) + '" min="' + S.LED_EV_MIN + '" max="' + S.LED_EV_MAX + '" step="0.1" style="width:60px" aria-label="露出(段)の数"></td>' +
+            '<td><div class="lt-tiles">' + evTile(l) + '</div><div class="lt-share muted" data-lt-share="' + l.id + '"></div></td>' +
+            '<td class="ev-cell">' + lightCtl('data-led', i, l.ev, l.ct, true) + '</td>' +
             '<td data-led-v="' + i + '">' + (n.v == null ? '<span class="muted">写真を出すと出ます</span>' : n.v) + '</td>' +
             '<td><input type="number" data-led-th="' + i + '" value="' + l.threshold + '" min="0" max="255" step="1" style="width:76px" aria-label="しきい値(0〜255)"></td>' +
             '<td data-led-on="' + i + '">' + ledChip(n.on) + '</td>' +
             '<td>' + alertWaySelect('data-led-way', i, l.alertOn) + blinkCheck('data-led-blink', i, l.blink, l.blinkEnd) + '</td></tr>';
         }).join('') + '</tbody></table>' +
-        '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。点灯と消灯の明るさが離れるように露出を決め、その間にしきい値を置いてください。写真そのものは変えません。</div>' +
+        '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。コントラストを上げると、明るい所はより明るく、暗い所はより暗く測ります(1.0 がそのまま)。点灯と消灯の明るさが離れるように露出とコントラストを決め、その間にしきい値を置いてください。写真そのものは変えません。</div>' +
+        '<div class="muted" style="margin-top:4px">「見え方・明暗」の右の小さな絵は、範囲の中でしきい値より明るい所を緑、暗い所を濃い灰色で塗ったものです。判定は今までどおり範囲全体の平均の明るさで決めます。</div>' +
         '<div class="muted" style="margin-top:4px">アラームは、監視範囲ごとに「両方」「消灯→点灯」「点灯→消灯」から選べます。選んでいない変わり方では、アラートを出しません。「点滅」に印を付けた範囲は、直近の写真で何回も入れ替わったら「点滅」のアラームを1件出し、点滅している間は入れ替わりごとのアラートを出しません(枚数と回数は設定タブ)。保存すると、これまでの記録にも当てるか聞きます。</div>';
+      leds.forEach(drawMap);
     };
-    /* 露出をつまみで動かす間は、表を作り直さずに数と見本だけ変える(つまみをつかんだままにする) */
-    const setEvLive = (i, val, fromRange) => {
+    /* 露出・コントラストをつまみで動かす間は、表を作り直さずに数と見本だけ変える(つまみをつかんだままにする)。kind は ev / ct */
+    const setEvLive = (i, val, fromRange, kind) => {
       const l = leds[i];
       if (!l) return;
-      l.ev = S.cleanEv(val);
+      kind = kind || 'ev';
+      if (kind === 'ct') l.ct = S.cleanCt(val); else l.ev = S.cleanEv(val);
       const n = ledNow(l);
       const t = $('[data-ev-tile="' + l.id + '"]', m);
-      if (t) t.style.filter = 'brightness(' + Math.pow(2, l.ev) + ')';
+      if (t) t.style.filter = S.lightCss(l.ev, l.ct);
+      drawMap(l);
       const vc = $('[data-led-v="' + i + '"]', m);
       if (vc && n.v != null) vc.textContent = n.v;
       const oc = $('[data-led-on="' + i + '"]', m);
       if (oc) oc.innerHTML = ledChip(n.on);
-      const other = $(fromRange ? '[data-led-evn="' + i + '"]' : '[data-led-ev="' + i + '"]', m);
-      if (other) other.value = l.ev;
+      const other = $(fromRange ? '[data-led-' + kind + 'n="' + i + '"]' : '[data-led-' + kind + '="' + i + '"]', m);
+      if (other) other.value = kind === 'ct' ? l.ct : l.ev;
       renderLedPrev();
     };
     /* 写真の上に監視範囲を重ねた小さな見本 */
@@ -1855,6 +1892,8 @@
       if (el.dataset.ledName != null) { leds[+el.dataset.ledName].name = el.value; }
       if (el.dataset.ledEv != null) setEvLive(+el.dataset.ledEv, el.value, true);
       if (el.dataset.ledEvn != null && el.value !== '' && isFinite(+el.value)) setEvLive(+el.dataset.ledEvn, el.value, false);
+      if (el.dataset.ledCt != null) setEvLive(+el.dataset.ledCt, el.value, true, 'ct');
+      if (el.dataset.ledCtn != null && el.value !== '' && isFinite(+el.value)) setEvLive(+el.dataset.ledCtn, el.value, false, 'ct');
     });
     m.addEventListener('change', (e) => {
       const el = e.target;
@@ -1879,6 +1918,12 @@
       if (el.dataset.ledEv != null || el.dataset.ledEvn != null) {
         const i = +(el.dataset.ledEv != null ? el.dataset.ledEv : el.dataset.ledEvn);
         if (leds[i]) leds[i].ev = S.cleanEv(el.value);
+        renderLedTable();
+        renderLedPrev();
+      }
+      if (el.dataset.ledCt != null || el.dataset.ledCtn != null) {
+        const i = +(el.dataset.ledCt != null ? el.dataset.ledCt : el.dataset.ledCtn);
+        if (leds[i]) leds[i].ct = S.cleanCt(el.value);
         renderLedTable();
         renderLedPrev();
       }
@@ -1991,7 +2036,7 @@
   }
 
   /* 監視範囲の比べる部分(場所・しきい値・数)。名前だけの変更では検査し直さない */
-  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev), S.cleanAlertOn(l.alertOn), !!l.blink, l.blinkEnd !== false])); }
+  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev), S.cleanCt(l.ct), S.cleanAlertOn(l.alertOn), !!l.blink, l.blinkEnd !== false])); }
   /* これまでの記録を、今の監視範囲で検査し直すか聞いて、始める */
   async function offerRecheck(camId, lead) {
     const cam = CM.camera(camId);
@@ -2118,6 +2163,223 @@
   new MutationObserver((muts) => { muts.forEach((m) => m.addedNodes.forEach(scanTables)); }).observe(document.documentElement, { childList: true, subtree: true });
   if (document.body) scanTables(document.body); else document.addEventListener('DOMContentLoaded', () => scanTables(document.body));
 
+  /* ---------- パネルの幅・高さ ----------
+   * パネルの境目(縦の細い帯)をドラッグすると幅、下の端をドラッグすると高さが変わる。ダブルクリックで元に戻す。
+   * 大きさはこのPCのブラウザに覚える(写真や画面を切り替えても同じ大きさのまま)。
+   * mode: grid は並んだ列の割合、left / right は target(左端・右端のパネル)の幅を変える。h は高さも変える */
+  const PSZ_KEY = 'cm.panels';
+  const PSZ = [
+    { sel: '.layout', key: 'side', mode: 'left', target: '.side', min: 180, max: 560 },
+    { sel: '.shoot-top', key: 'shootTop', mode: 'grid', h: true, hmin: 300, hmax: 1600 },
+    { sel: '.shoot-top .main-row', key: 'mainRow', mode: 'right', target: '.area-side', min: 180, max: 900 },
+    { sel: '.shoot-mid', key: 'shootMid', mode: 'grid' },
+    { sel: '.split', key: 'split', mode: 'grid', narrow: 1280 },
+    { sel: '.al-photo', key: 'alPhoto', mode: 'right', target: '.area-side', min: 180, max: 900, h: true, hmin: 240, hmax: 1600 },
+    { sel: '.stats-grid', key: 'stats', mode: 'grid' },
+    { sel: '.settings', key: 'settings', mode: 'grid' },
+    { sel: '.compare', key: 'compare', mode: 'grid' },
+    { sel: '.fe-body', key: 'fe', mode: 'right', target: '.fe-side', min: 240, max: 1000 },
+  ];
+  const PSZ_COL_MIN = 160;
+  function pszAll() { try { return JSON.parse(localStorage.getItem(PSZ_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function pszSave(key, v) {
+    const all = pszAll();
+    if (v == null) delete all[key]; else all[key] = v;
+    try { localStorage.setItem(PSZ_KEY, JSON.stringify(all)); } catch (e) { /* 覚えられなくてよい */ }
+  }
+  /* 並んだ列の幅(画素)。読めないときは null */
+  function pszCols(c) {
+    const t = (getComputedStyle(c).gridTemplateColumns || '').trim();
+    if (!t || t === 'none') return null;
+    const parts = [];
+    let depth = 0, cur = '';
+    for (const ch of t) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (ch === ' ' && depth === 0) { if (cur) parts.push(cur); cur = ''; } else cur += ch;
+    }
+    if (cur) parts.push(cur);
+    const px = parts.map((p) => (/^-?[\d.]+px$/.test(p) ? parseFloat(p) : NaN));
+    return { n: parts.length, px: px.every((n) => isFinite(n)) ? px : null };
+  }
+  function pszGap(c) { const g = parseFloat(getComputedStyle(c).columnGap); return isFinite(g) ? g : 0; }
+  function pszKids(c) { return [...c.children].filter((k) => !k.classList.contains('psz-h')); }
+  function pszKey(cfg, c, n) {
+    if (cfg.mode !== 'grid') return cfg.key;
+    return cfg.key + (c.classList.contains('alert-split') ? 'A' : '') + ':' + n;
+  }
+  function pszNarrow(cfg) { return cfg.narrow && (window.innerWidth || 9999) <= cfg.narrow; }
+  function pszGridN(c) { const cs = pszCols(c); if (cs) return cs.n; const k = pszKids(c).length; return k <= 3 ? k : 2; } // 読めない時は、並びの数(3つまで)
+  function pszApply(cfg, c) {
+    const all = pszAll();
+    if (cfg.mode === 'grid') {
+      if (pszNarrow(cfg)) { c.style.gridTemplateColumns = ''; return; }
+      const n = pszGridN(c);
+      const ws = all[pszKey(cfg, c, n)];
+      if (Array.isArray(ws) && ws.length === n && ws.every((x) => typeof x === 'number' && x > 0)) c.style.gridTemplateColumns = ws.map((x) => 'minmax(0, ' + x + 'fr)').join(' ');
+    } else {
+      const t = $(':scope > ' + cfg.target, c);
+      const w = all[cfg.key];
+      if (t && typeof w === 'number' && w > 0) t.style.width = w + 'px';
+    }
+    const h = cfg.h ? all[cfg.key + 'H'] : null;
+    if (typeof h === 'number' && h > 0) c.style.height = h + 'px';
+  }
+  /* 並びの中で、横いっぱいに広がるパネル(設定や集計の wide)をまたがないよう、帯を上下に分ける。
+   * 返すのは帯を置く高さの範囲 [{ top, h }](読めないときは1本で上から下まで) */
+  function pszSegs(c, cr) {
+    if (!cr.height) return [null];
+    const segs = [];
+    let cur = null;
+    pszKids(c).forEach((k) => {
+      const r = k.getBoundingClientRect();
+      if (!r.height) return;
+      const wide = r.width > cr.width * 0.75;
+      if (wide) { if (cur) { segs.push(cur); cur = null; } return; }
+      if (!cur) cur = { a: r.top, b: r.bottom };
+      else { cur.a = Math.min(cur.a, r.top); cur.b = Math.max(cur.b, r.bottom); }
+    });
+    if (cur) segs.push(cur);
+    return segs.length ? segs.map((s) => ({ top: s.a - cr.top, h: s.b - s.a })) : [null];
+  }
+  function pszPlace(cfg, c) {
+    const cr = c.getBoundingClientRect();
+    if (cfg.mode === 'grid') {
+      // 縦の帯を、区切りごと・高さの範囲ごとに1本ずつそろえる
+      const segs = pszSegs(c, cr);
+      const bars = $$(':scope > .psz-h.psz-v', c);
+      const nb = bars.length ? Math.max(...bars.map((h) => +h.dataset.i)) + 1 : 0;
+      for (let i = 0; i < nb; i++) {
+        const mine = bars.filter((h) => +h.dataset.i === i);
+        while (mine.length > segs.length) mine.pop().remove();
+        while (mine.length < segs.length) { mine.push(pszHandle(cfg, c, true, i)); }
+        mine.forEach((h, j) => {
+          const s = segs[j];
+          h.style.top = s ? Math.round(s.top) + 'px' : '';
+          h.style.height = s ? Math.round(s.h) + 'px' : '';
+          h.style.bottom = s ? 'auto' : '';
+        });
+      }
+    }
+    $$(':scope > .psz-h.psz-v', c).forEach((hd) => {
+      let x = 0;
+      if (cfg.mode === 'grid') {
+        const cs = pszCols(c), g = pszGap(c), i = +hd.dataset.i;
+        if (cs && cs.px) { x = g * i + g / 2; for (let k = 0; k <= i; k++) x += cs.px[k]; }
+        else x = (c.clientWidth || 0) * (i + 1) / ((cs && cs.n) || 2);
+      } else {
+        const t = $(':scope > ' + cfg.target, c);
+        if (!t) return;
+        const tr = t.getBoundingClientRect(), g = pszGap(c);
+        x = cfg.mode === 'left' ? tr.right - cr.left + g / 2 : tr.left - cr.left - g / 2;
+      }
+      hd.style.left = Math.round(x) + 'px';
+    });
+  }
+  function pszDrag(e, cfg, c, hd) {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const vert = hd.classList.contains('psz-v');
+    const sx = e.clientX, sy = e.clientY;
+    let save = null;
+    let move;
+    if (!vert) {
+      const h0 = c.getBoundingClientRect().height || parseFloat(c.style.height) || 400;
+      move = (ev) => { const h = Math.round(Math.min(cfg.hmax || 1600, Math.max(cfg.hmin || 200, h0 + ev.clientY - sy))); c.style.height = h + 'px'; save = () => pszSave(cfg.key + 'H', h); };
+    } else if (cfg.mode === 'grid') {
+      const cs = pszCols(c), i = +hd.dataset.i;
+      const n = cs ? cs.n : pszGridN(c);
+      const g = pszGap(c);
+      const ws = cs && cs.px ? cs.px.slice() : Array.from({ length: n }, () => Math.max(1, ((c.clientWidth || 0) - g * (n - 1)) / n));
+      const a0 = ws[i], b0 = ws[i + 1];
+      const key = pszKey(cfg, c, n);
+      move = (ev) => {
+        const pair = a0 + b0, mn = Math.min(PSZ_COL_MIN, pair / 2 - 1);
+        const a = Math.min(pair - mn, Math.max(mn, a0 + ev.clientX - sx));
+        ws[i] = Math.round(a); ws[i + 1] = Math.round(pair - a);
+        c.style.gridTemplateColumns = ws.map((x) => 'minmax(0, ' + x + 'fr)').join(' ');
+        save = () => pszSave(key, ws.slice());
+      };
+    } else {
+      const t = $(':scope > ' + cfg.target, c);
+      if (!t) return;
+      const w0 = t.getBoundingClientRect().width || parseFloat(t.style.width) || parseFloat(getComputedStyle(t).width) || 300;
+      const cw = c.getBoundingClientRect().width || 0;
+      move = (ev) => {
+        const dx = ev.clientX - sx;
+        let w = cfg.mode === 'left' ? w0 + dx : w0 - dx;
+        const mx = cw ? Math.min(cfg.max, cw - 240) : cfg.max;
+        w = Math.round(Math.min(Math.max(cfg.min, mx), Math.max(cfg.min, w)));
+        t.style.width = w + 'px';
+        save = () => pszSave(cfg.key, w);
+      };
+    }
+    hd.classList.add('drag');
+    document.body.classList.add('psz-drag', vert ? 'psz-col' : 'psz-row');
+    const mv = (ev) => { move(ev); pszPlaceAll(); };
+    const up = () => {
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseup', up);
+      hd.classList.remove('drag');
+      document.body.classList.remove('psz-drag', 'psz-col', 'psz-row');
+      if (save) save();
+      pszPlaceAll();
+      window.dispatchEvent(new Event('resize')); // 写真の箱などに、大きさが変わったことを知らせる
+    };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  }
+  function pszReset(cfg, c, vert) {
+    if (!vert) { c.style.height = ''; pszSave(cfg.key + 'H', null); }
+    else if (cfg.mode === 'grid') { c.style.gridTemplateColumns = ''; pszSave(pszKey(cfg, c, pszGridN(c)), null); }
+    else { const t = $(':scope > ' + cfg.target, c); if (t) t.style.width = ''; pszSave(cfg.key, null); }
+    pszPlaceAll();
+    window.dispatchEvent(new Event('resize'));
+  }
+  function pszHandle(cfg, c, vert, i) {
+    const hd = document.createElement('div');
+    hd.className = 'psz-h ' + (vert ? 'psz-v' : 'psz-b');
+    hd.dataset.psz = cfg.key;
+    if (vert) hd.dataset.i = String(i);
+    hd.title = vert ? 'ドラッグで幅を変える(ダブルクリックで元に戻す)' : 'ドラッグで高さを変える(ダブルクリックで元に戻す)';
+    hd.addEventListener('mousedown', (e) => pszDrag(e, cfg, c, hd));
+    hd.addEventListener('click', (e) => { e.stopPropagation(); });
+    hd.addEventListener('dblclick', (e) => { e.preventDefault(); e.stopPropagation(); pszReset(cfg, c, vert); });
+    c.appendChild(hd);
+    return hd;
+  }
+  function pszSetup(cfg, c) {
+    const n = cfg.mode === 'grid' ? (pszNarrow(cfg) ? 1 : pszGridN(c)) : 2;
+    const sig = cfg.key + ':' + n;
+    if (c.dataset.psz === sig) return;
+    $$(':scope > .psz-h', c).forEach((h) => h.remove());
+    c.dataset.psz = sig;
+    c.classList.add('psz-on');
+    pszApply(cfg, c);
+    if (cfg.mode !== 'grid' && !$(':scope > ' + cfg.target, c)) return;
+    for (let i = 0; i < n - 1; i++) pszHandle(cfg, c, true, i);
+    if (cfg.h) pszHandle(cfg, c, false, 0);
+  }
+  function pszPlaceAll() {
+    PSZ.forEach((cfg) => $$(cfg.sel).forEach((c) => { if (c.dataset.psz) pszPlace(cfg, c); }));
+  }
+  function pszScan() {
+    PSZ.forEach((cfg) => $$(cfg.sel).forEach((c) => pszSetup(cfg, c)));
+    pszPlaceAll();
+  }
+  let pszTimer = null;
+  const pszLater = () => { if (pszTimer) return; pszTimer = setTimeout(() => { pszTimer = null; pszScan(); }, 30); };
+  ui.panelScan = pszScan;
+  new MutationObserver((muts) => {
+    if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && !(n.classList && n.classList.contains('psz-h'))))) pszLater();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('resize', () => {
+    // 狭い画面で1列になる並び(アラート)は、列の数が変わったら作り直す
+    PSZ.forEach((cfg) => $$(cfg.sel).forEach((c) => { if (cfg.narrow) pszSetup(cfg, c); }));
+    pszPlaceAll();
+  });
+  if (document.body) pszLater();
+
   /* ---------- 範囲・枠を描く大きな画面 ----------
    * 写真を元の画素のまま拡大・縮小しながら、枠を描く・動かす・大きさを変える。
    * opts: { kind: 'area' | 'led', title, url, name, frames: [{id, name, rect, threshold?}], makeNew(frames, rect) }
@@ -2135,7 +2397,8 @@
         '<div class="seg"><button data-fe-tool="draw" class="on" title="空いた所をドラッグすると' + word + 'が増えます">' + word + 'を描く</button><button data-fe-tool="pan" title="ドラッグで写真を動かします">手のひら</button></div>' +
         '<div class="fe-zoombox"><button data-fe="out" title="縮小(−キー)">−</button><span class="fe-zoom">100%</span><button data-fe="in" title="拡大(+キー)">+</button></div>' +
         '<button data-fe="fit" title="写真全体を出す(0キー)">全体</button><button data-fe="one" title="写真の1画素を画面の1画素で出す(1キー)">等倍</button>' +
-        '<button data-fe="undo" title="ひとつ前に戻す(Ctrl+Z)">元に戻す</button></div>' +
+        '<button data-fe="undo" title="ひとつ前に戻す(Ctrl+Z)">元に戻す</button>' +
+        (isLed ? '<button data-fe="map" title="監視範囲の中で、しきい値より明るい所を緑、暗い所を濃い灰色で塗って見せます(もう一度押すと写真に戻ります)">明暗を見る</button>' : '') + '</div>' +
         '<div class="fe-body"><div class="fe-stage"><canvas tabindex="0" aria-label="写真"></canvas></div>' +
         '<div class="fe-side"><div class="fe-list"></div>' +
         '<div class="fe-help"><b>使い方</b><br>空いた所をドラッグ: ' + word + 'を増やす<br>' + word + 'をドラッグ: 動かす<br>角の四角をドラッグ: 大きさを変える<br>' +
@@ -2153,6 +2416,31 @@
       let tool = 'draw', sel = frames.length ? frames.length - 1 : -1, drag = null, spaceDown = false, cursor = null;
       let pixCv = null, pixCtx = null;
       const ledCache = {};
+      let showMap = false;
+      const mapCache = {};
+      /* 監視範囲の明るい所・暗い所を塗った小さな絵(範囲の画素の大きさ。大きな範囲は間引く) */
+      const mapOf = (f) => {
+        if (!pixCtx) return null;
+        const p = pxOf(f);
+        const key = p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + S.cleanEv(f.ev) + ',' + S.cleanCt(f.ct) + ',' + f.threshold;
+        if (mapCache[key] !== undefined) return mapCache[key];
+        let out = null;
+        try {
+          const d = pixCtx.getImageData(p.x, p.y, p.w, p.h).data;
+          const st = Math.max(1, Math.ceil(Math.max(p.w, p.h) / 400));
+          const ow = Math.max(1, Math.floor(p.w / st)), oh = Math.max(1, Math.floor(p.h / st));
+          const lum = new Array(ow * oh);
+          for (let yy = 0; yy < oh; yy++) for (let xx = 0; xx < ow; xx++) {
+            const i = ((yy * st) * p.w + xx * st) * 4;
+            lum[yy * ow + xx] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+          }
+          const mc = document.createElement('canvas');
+          const share = paintLightMap(mc, { w: ow, h: oh, lum: lum }, f.ev, f.ct, f.threshold);
+          out = { cv: mc, share: share };
+        } catch (e) { out = null; }
+        mapCache[key] = out;
+        return out;
+      };
       /* 元に戻すための控え(描く・消す・動かす・大きさを変える前の形) */
       const hist = [];
       const snap = () => { hist.push(JSON.stringify(frames)); if (hist.length > 200) hist.shift(); };
@@ -2267,16 +2555,28 @@
           ctx.imageSmoothingEnabled = scale < 2;
           ctx.drawImage(img, ox, oy, W * scale, H * scale);
           // 露出を変えた監視範囲は、その範囲だけ露出を掛けた明るさで描く(写真そのものは変えない)
-          if (isLed && 'filter' in ctx) frames.forEach((f) => {
-            const ev = S.cleanEv(f.ev);
-            if (!ev) return;
+          if (isLed && !showMap && 'filter' in ctx) frames.forEach((f) => {
+            const ev = S.cleanEv(f.ev), ct = S.cleanCt(f.ct);
+            if (!ev && ct === 1) return;
             const p = pxOf(f);
             try {
               ctx.save();
-              ctx.filter = 'brightness(' + Math.pow(2, ev) + ')';
+              ctx.filter = S.lightCss(ev, ct);
               ctx.drawImage(img, p.x, p.y, p.w, p.h, ox + p.x * scale, oy + p.y * scale, p.w * scale, p.h * scale);
               ctx.restore();
             } catch (e) { ctx.restore(); }
+          });
+          // 「明暗を見る」: 監視範囲の中を、明るい所は緑、暗い所は濃い灰色で塗る
+          if (isLed && showMap) frames.forEach((f) => {
+            const mp = mapOf(f);
+            if (!mp) return;
+            const p = pxOf(f);
+            try {
+              const sm = ctx.imageSmoothingEnabled;
+              ctx.imageSmoothingEnabled = false;
+              ctx.drawImage(mp.cv, ox + p.x * scale, oy + p.y * scale, p.w * scale, p.h * scale);
+              ctx.imageSmoothingEnabled = sm;
+            } catch (e) { /* 描けなくてよい */ }
           });
         }
         // 大きく拡大したときは、写真の1画素ずつの境目に線を引く
@@ -2296,8 +2596,9 @@
           let col = '#f5a524';
           let label = f.name;
           if (isLed) {
-            const v = S.applyEv(brightness(p), f.ev);
+            const v = S.applyEv(brightness(p), f.ev, f.ct);
             col = ledColor(v, f.threshold);
+            if (showMap) { const mp = mapOf(f); if (mp && mp.share != null) label += ' ' + shareText(mp.share); }
             if (v != null) label += ' ' + v;
           }
           if (i === sel) label += '  ' + p.w + '×' + p.h;
@@ -2365,7 +2666,7 @@
         if (!frames.length) { box.innerHTML = '<div class="muted">まだ' + word + 'がありません。写真の上をドラッグしてください。</div>'; return; }
         if (isLed) {
           box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div>' +
-            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold, alertOn: f.alertOn, blink: !!f.blink, blinkEnd: f.blinkEnd !== false })), { edit: true, sel: sel });
+            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, ct: f.ct, v: S.applyEv(brightness(pxOf(f)), f.ev, f.ct), th: f.threshold, alertOn: f.alertOn, blink: !!f.blink, blinkEnd: f.blinkEnd !== false })), { edit: true, sel: sel });
           return;
         }
         box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th></tr></thead><tbody>' +
@@ -2534,6 +2835,7 @@
         else if (act === 'fit') { center(fitScale()); draw(); }
         else if (act === 'one') zoomAt(mid(), D);
         else if (act === 'undo') undo();
+        else if (act === 'map') { showMap = !showMap; t.classList.toggle('on', showMap); t.textContent = showMap ? '写真に戻す' : '明暗を見る'; draw(); }
         else if (act === 'ok') close(frames.map((f) => Object.assign(f, { name: (f.name || '').trim() || word })));
         else if (act === 'cancel') cancel();
       });
@@ -2552,14 +2854,16 @@
       root.addEventListener('input', (e) => {
         const el = e.target;
         if (el.dataset.feName != null) { frames[+el.dataset.feName].name = el.value; changed = true; draw(); }
-        if (el.dataset.feEv != null) {
+        if (el.dataset.feEv != null || el.dataset.feCt != null) {
           // つまみを動かす間は表を作り直さず、数と写真の上の見え方だけ変える
-          const i = +el.dataset.feEv, f = frames[i];
+          const isCt = el.dataset.feCt != null;
+          const i = +(isCt ? el.dataset.feCt : el.dataset.feEv), f = frames[i];
           if (!evSnapped) { snap(); evSnapped = true; }
-          f.ev = S.cleanEv(el.value);
+          if (isCt) f.ct = S.cleanCt(el.value); else f.ev = S.cleanEv(el.value);
           changed = true;
-          const v = S.applyEv(brightness(pxOf(f)), f.ev);
+          const v = S.applyEv(brightness(pxOf(f)), f.ev, f.ct);
           const t = $('[data-fe-evt="' + i + '"]', root); if (t) t.textContent = S.evText(f.ev);
+          const tc = $('[data-fe-ctt="' + i + '"]', root); if (tc) tc.textContent = S.ctText(f.ct);
           const c = $('[data-fe-v="' + i + '"]', root); if (c) c.innerHTML = (v == null ? '-' : v) + ' ' + ledChip(v == null ? null : v > f.threshold);
           draw();
         }
@@ -2574,7 +2878,7 @@
           changed = true;
           refresh();
         }
-        if (el.dataset.feEv != null) { evSnapped = false; refresh(); }
+        if (el.dataset.feEv != null || el.dataset.feCt != null) { evSnapped = false; refresh(); }
         if (el.dataset.feWay != null) {
           const f = frames[+el.dataset.feWay];
           snap();

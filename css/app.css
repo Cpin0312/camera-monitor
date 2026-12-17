@@ -655,3 +655,28 @@ table.area-tbl tr.sel td { background: var(--blue-soft); font-weight: 600; }
 .hbar .fill { display: block; height: 100%; background: var(--yellow); }
 .hbar .tx { color: var(--sub); font-size: 12px; }
 .fill.green, .b.green { background: var(--green); } .fill.gray, .b.gray { background: #8b95a7; } .fill.blue, .b.blue { background: var(--blue-hi); } .fill.yellow, .b.yellow { background: var(--yellow); }
+
+/* 露出とコントラストのつまみ(縦に並べる)と、明るい所・暗い所の色分け */
+.lt-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lt-row + .lt-row { margin-top: 3px; }
+.lt-l { display: inline-block; width: 84px; color: var(--sub); font-size: 12px; }
+.lt-row input[type=range] { width: 90px; vertical-align: middle; }
+.lt-row input[type=number] { width: 60px; }
+.fe-tbl .lt-l { width: 72px; }
+.fe-tbl .lt-row input[type=range] { width: 70px; }
+.lt-tiles { display: flex; gap: 4px; }
+.map-tile { image-rendering: pixelated; background: #222938; }
+.lt-share { font-size: 11px; margin-top: 2px; white-space: nowrap; }
+button[data-fe="map"].on { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+/* パネルの幅・高さ(境目の細い帯をドラッグ、ダブルクリックで元に戻す) */
+.psz-on { position: relative; }
+.psz-h { position: absolute; z-index: 20; border-radius: 3px; }
+.psz-h.psz-v { top: 0; bottom: 0; width: 10px; margin-left: -5px; cursor: col-resize; }
+.psz-h.psz-b { left: 0; right: 0; height: 10px; bottom: -11px; cursor: row-resize; }
+.psz-h:hover, .psz-h.drag { background: var(--blue-soft); }
+.psz-h.psz-v:hover::after, .psz-h.psz-v.drag::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: var(--blue-hi); }
+.psz-h.psz-b:hover::after, .psz-h.psz-b.drag::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--blue-hi); }
+body.psz-drag, body.psz-drag * { user-select: none; }
+body.psz-drag.psz-col, body.psz-drag.psz-col * { cursor: col-resize !important; }
+body.psz-drag.psz-row, body.psz-drag.psz-row * { cursor: row-resize !important; }

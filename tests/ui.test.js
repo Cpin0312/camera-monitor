@@ -975,6 +975,20 @@ async function ledRun() {
     cv.onpointermove({ clientX: 120, clientY: 45 });
     cv.onpointerup({ clientX: 120, clientY: 45 });
     check(!!$(w, '[data-fe-ev="0"]') && /±0\.0/.test(text(w, '[data-fe-evt="0"]')), '監視範囲の確認画面にも、範囲ごとの露出のつまみがある');
+    {
+      const fct = $(w, '[data-fe-ct="0"]');
+      check(!!fct && fct.closest('td') === $(w, '[data-fe-ev="0"]').closest('td') && text(w, '[data-fe-ctt="0"]') === '×1.0' && /露出・コントラスト/.test(text(w, '.fe-tbl thead')), '監視範囲の確認画面にも、露出の下にコントラストのつまみがある');
+      fct.value = '1.5'; fct.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(30);
+      check(text(w, '[data-fe-ctt="0"]') === '×1.5', 'つまみを動かすとコントラストの数が変わる');
+      change(w, fct, '1', 'コントラストを戻す'); await sleep(50);
+      const mb = $(w, '[data-fe="map"]');
+      check(!!mb && mb.textContent === '明暗を見る', '監視範囲の確認画面に「明暗を見る」がある');
+      click(w, mb, '明暗を見る'); await sleep(60);
+      check(mb.classList.contains('on') && mb.textContent === '写真に戻す', '押すと明暗の色分けになり、もう一度押すと写真に戻る');
+      click(w, mb, '写真に戻す'); await sleep(30);
+      check(!mb.classList.contains('on'), '写真に戻した');
+      check(!!$(w, '.fe-body > .psz-h.psz-v[data-psz="fe"]'), '監視範囲の確認の画面も、写真と右の一覧の境目で幅を変えられる');
+    }
     click(w, $(w, '[data-fe="ok"]'), '決定'); await sleep(400);
   }
   {
@@ -998,6 +1012,29 @@ async function ledRun() {
     const m1 = await w.CM.measureLeds(f, [Object.assign({}, c5.leds[0], { ev: 1.5 })]);
     check(m1[0].raw === m0[0].raw && m1[0].v === Math.min(255, Math.round(m0[0].raw * Math.pow(2, 1.5))) && m1[0].ev === 1.5, '記録の判定も露出を掛けた明るさで行う: ' + m0[0].v + '→' + m1[0].v);
     check(m1[0].on === (m1[0].v > m1[0].th), '露出を掛けた明るさをしきい値と比べる');
+    // コントラスト: 露出の下に縦に並ぶ。真ん中の明るさ(128)から離れた分を何倍にもする
+    const ct = $(w, '[data-led-ct="0"]'), ctn = $(w, '[data-led-ctn="0"]');
+    const cell = ct && ct.closest('td');
+    check(!!ct && !!ctn && cell === $(w, '[data-led-ev="0"]').closest('td') && cell.querySelectorAll('.lt-row').length === 2 && /露出[\s\S]*コントラスト/.test(cell.textContent), 'コントラストのつまみと数が、露出と同じ欄で縦に並ぶ(露出が上)');
+    check(ct.value === '1' && /露出・コントラスト/.test(text(w, '#ledTable thead')), 'コントラストは初め1.0。見出しは「露出・コントラスト」');
+    ct.value = '2'; ct.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(50);
+    const want = Math.min(255, Math.max(0, Math.round((v0 - 128) * 2 + 128)));
+    check(vCell() === want, 'コントラストを2にすると、明るさが真ん中から2倍に離れる(つまみを動かすだけで): ' + v0 + '→' + vCell());
+    check(/contrast\(2\)/.test($(w, '[data-ev-tile]').style.filter) && ctn.value === '2', '見本の見え方と数も、コントラストのつまみと一緒に変わる');
+    change(w, ctn, '1', 'コントラストを戻す'); await sleep(100);
+    check(vCell() === v0, 'コントラスト1で元の明るさ');
+    const m2 = await w.CM.measureLeds(f, [Object.assign({}, c5.leds[0], { ev: 0, ct: 2 })]);
+    check(m2[0].raw === m0[0].raw && m2[0].v === w.CMSettings.applyEv(m0[0].raw, 0, 2) && m2[0].ct === 2 && m2[0].on === (m2[0].v > m2[0].th), '記録の判定もコントラストを掛けた明るさで行う: ' + m0[0].v + '→' + m2[0].v);
+    // 明るい所・暗い所: 見え方の横に色分けの絵と、明るい画素の割合
+    const maps = $$(w, '#ledTable canvas[data-lt-map]');
+    const shares = $$(w, '#ledTable [data-lt-share]').map((x) => x.textContent);
+    check(maps.length === $$(w, '#ledTable tbody tr').length && /見え方・明暗/.test(text(w, '#ledTable thead')), '監視範囲ごとに、見え方の横に明るい所・暗い所の色分けがある');
+    check(shares.length === maps.length && shares.every((s) => /^明るい \d+%$/.test(s)), '明るい画素の割合が出る: ' + shares.join(' / '));
+    const rows = $$(w, '#ledTable tbody tr');
+    check(rows.every((r) => { const on = /点灯/.test(r.querySelector('[data-led-on]').textContent); const s = +r.querySelector('[data-lt-share]').textContent.replace(/\D/g, ''); return on ? s === 100 : s === 0; }), '一様に光るランプでは、点灯は明るい100%、消灯は0%');
+    change(w, $(w, '[data-led-th="0"]'), '250', 'しきい値を上げる'); await sleep(100);
+    check(text(w, '[data-lt-share]') === '明るい 0%', 'しきい値を上げると明るい所がなくなる');
+    change(w, $(w, '[data-led-th="0"]'), '80', 'しきい値を戻す'); await sleep(100);
   }
   change(w, $(w, '[data-led-th="0"]'), '250', 'しきい値'); await sleep(100);
   check(/消灯/.test($$(w, '#ledTable tbody tr')[0].textContent), 'しきい値を上げると判定が変わる');
@@ -2207,6 +2244,108 @@ async function naokiFlow() {
   w.close();
 }
 
+async function panelRun() {
+  log('== パネルの幅・高さ');
+  const w = makeDom('?demo');
+  Object.defineProperty(w, 'innerWidth', { value: 1600, configurable: true });
+  // jsdom は並びを計算しないので、並んだ列の幅を決めて確かめる
+  const keepCS = w.getComputedStyle.bind(w);
+  w.getComputedStyle = (el) => {
+    const cs = keepCS(el);
+    if (el.classList && (el.classList.contains('shoot-top') || el.classList.contains('split'))) {
+      const m = /minmax\(0, ([\d.]+)fr\) minmax\(0, ([\d.]+)fr\)/.exec(el.style.gridTemplateColumns || '');
+      const a = m ? +m[1] : 600, b = m ? +m[2] : 400;
+      return { gridTemplateColumns: (a * 1000 / (a + b)) + 'px ' + (b * 1000 / (a + b)) + 'px', columnGap: '12px', width: cs.width };
+    }
+    return cs;
+  };
+  await sleep(1500);
+  for (let i = 0; i < 100 && !(w.CM.notices || []).some((x) => x.kind === 'catchup'); i++) await sleep(200);
+  await sleep(600);
+  const drag = (h, dx, dy) => {
+    h.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 0 }));
+    w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 300 + dx, clientY: 300 + dy }));
+    w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 300 + dx, clientY: 300 + dy }));
+  };
+  const saved = () => JSON.parse(w.localStorage.getItem('cm.panels') || '{}');
+  // 左のカメラ一覧の幅
+  {
+    const h = $(w, '.layout > .psz-h.psz-v[data-psz="side"]');
+    check(!!h, '左のカメラ一覧と右の画面の境目に、幅を変える帯がある');
+    if (h) {
+      drag(h, 60, 0);
+      const sw = parseFloat($(w, '.side').style.width);
+      check(sw > 0 && saved().side === sw, '境目をドラッグすると左の一覧の幅が変わり、このPCに覚える: ' + sw);
+      drag(h, -2000, 0);
+      check(saved().side === 180, '狭くしすぎない(180画素まで)');
+      h.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      check($(w, '.side').style.width === '' && saved().side === undefined, 'ダブルクリックで元の幅に戻る');
+    }
+  }
+  // 定期撮影: 写真と写真一覧の幅、上の段の高さ、写真と監視範囲の一覧の幅
+  click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(400);
+  {
+    const top = $(w, '.shoot-top');
+    const hv = top && top.querySelector(':scope > .psz-h.psz-v'), hb = top && top.querySelector(':scope > .psz-h.psz-b');
+    check(!!hv && !!hb, '定期撮影の上の段に、幅を変える帯と高さを変える帯がある');
+    if (hv && hb) {
+      check(hv.style.left === '606px', '幅の帯は列の境目に置く: ' + hv.style.left);
+      drag(hv, 100, 0);
+      check(top.style.gridTemplateColumns === 'minmax(0, 700fr) minmax(0, 300fr)' && JSON.stringify(saved()['shootTop:2']) === '[700,300]', '帯をドラッグすると列の幅が変わる: ' + top.style.gridTemplateColumns);
+      drag(hb, 0, 50);
+      const hh = parseFloat(top.style.height);
+      check(hh > 0 && saved().shootTopH === hh, '下の帯をドラッグすると高さが変わる: ' + top.style.height);
+      const mr = $(w, '.shoot-top .main-row');
+      const hm = mr && mr.querySelector(':scope > .psz-h.psz-v[data-psz="mainRow"]');
+      check(!!hm, '写真と監視範囲の一覧の境目にも帯がある');
+      if (hm) { drag(hm, -40, 0); check(saved().mainRow > 0 && parseFloat(mr.querySelector('.area-side').style.width) === saved().mainRow, '監視範囲の一覧の幅が変わる: ' + saved().mainRow); }
+    }
+    // 写真を替えたり画面を描き直したりしても、同じ大きさのまま
+    w.CM.emit('change'); await sleep(400);
+    const top2 = $(w, '.shoot-top');
+    check(top2.style.gridTemplateColumns === 'minmax(0, 700fr) minmax(0, 300fr)' && parseFloat(top2.style.height) === saved().shootTopH && $$(w, '.shoot-top > .psz-h').length === 2, '描き直しても覚えた大きさのまま(帯も重ならない)');
+  }
+  // アラート: 一覧と写真の幅、写真の高さ
+  click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(500);
+  {
+    const sp = $(w, '.split.alert-split');
+    const h = sp && sp.querySelector(':scope > .psz-h.psz-v');
+    check(!!h, 'アラートの一覧と写真の境目に帯がある');
+    if (h) {
+      drag(h, -100, 0);
+      check(JSON.stringify(saved()['splitA:2']) === '[500,500]', 'アラートの一覧と写真の幅が変わる: ' + JSON.stringify(saved()['splitA:2']));
+      Object.defineProperty(w, 'innerWidth', { value: 1200, configurable: true });
+      w.dispatchEvent(new w.Event('resize')); await sleep(50);
+      check(sp.style.gridTemplateColumns === '' && !sp.querySelector(':scope > .psz-h.psz-v'), '狭い画面で1列になる時は、帯を出さない');
+      Object.defineProperty(w, 'innerWidth', { value: 1600, configurable: true });
+      w.dispatchEvent(new w.Event('resize')); await sleep(50);
+      check(sp.style.gridTemplateColumns === 'minmax(0, 500fr) minmax(0, 500fr)' && !!sp.querySelector(':scope > .psz-h.psz-v'), '広く戻すと、覚えた幅と帯が戻る');
+    }
+  }
+  // 設定・集計の左右のパネル
+  click(w, $(w, '.tab[data-tab="settings"]'), 'tab settings'); await sleep(400);
+  check(!!$(w, '.settings > .psz-h.psz-v'), '設定タブの左右のパネルの境目にも帯がある');
+  click(w, $(w, '.tab[data-tab="stats"]'), 'tab stats'); await sleep(400);
+  check(!!$(w, '.stats-grid > .psz-h.psz-v'), '集計タブのグラフの左右の境目にも帯がある');
+  {
+    // 横いっぱいのパネル(アラートの件数)はまたがない: 帯はその下の2列の所だけ
+    const g = $(w, '.stats-grid');
+    const R = (l, t, wd, ht) => () => ({ left: l, top: t, width: wd, height: ht, right: l + wd, bottom: t + ht, x: l, y: t });
+    g.getBoundingClientRect = R(0, 100, 1000, 700);
+    [...g.children].forEach((k) => {
+      if (k.classList.contains('psz-h')) return;
+      if (k.id === 'statsCount') k.getBoundingClientRect = R(0, 100, 1000, 200);
+      else if (k.id === 'statsAreaRate' || k.id === 'statsAreaOn') k.getBoundingClientRect = R(k.id === 'statsAreaRate' ? 0 : 506, 312, 494, 200);
+      else k.getBoundingClientRect = R(0, 524, 494, 200);
+    });
+    w.CMUI.panelScan();
+    const hs = $$(w, '.stats-grid > .psz-h.psz-v');
+    check(hs.length === 1 && hs[0].style.top === '212px' && hs[0].style.height === '412px', '横いっぱいのパネルには帯を重ねない: ' + hs.map((h) => h.style.top + '/' + h.style.height).join(' '));
+  }
+  check(!errors.some((e) => /psz/.test(e)), 'パネルの帯でエラーが出ない');
+  w.close();
+}
+
 async function statsRun() {
   log('== 集計');
   const w = makeDom('?demo');
@@ -2406,6 +2545,7 @@ async function perfRun() {
   try { await naokiFlow(); } catch (e) { errors.push('naokiFlow: ' + e.stack); }
   try { await splitRun(); } catch (e) { errors.push('splitRun: ' + e.stack); }
   try { await statsRun(); } catch (e) { errors.push('statsRun: ' + e.stack); }
+  try { await panelRun(); } catch (e) { errors.push('panelRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);
