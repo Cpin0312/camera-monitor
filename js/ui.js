@@ -1316,9 +1316,9 @@
     if (!a) return '<div class="muted">左の一覧からアラートを選ぶと、ここに写真と対応の記録が出ます。</div>';
     const cam = CM.camera(a.cameraId);
     // 写真は定期撮影と同じ見せ方: 決まった大きさの枠に元の写真、横に監視範囲の一覧(押すとその場所へ拡大)。
-    // 写真の上の枠は、監視範囲の確認の画面と同じ線と色で出す
+    // 写真の上には枠も文字も何も描かない(data-nodraw)。場所は一覧から拡大するときにだけ使う
     const imgBox = a.file && cam
-      ? '<div class="detail-img" data-pzlink="alert-' + a.id + '"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + (al ? ledAttr(al.leds, null) : '') + '>読み込み中…</div></div>'
+      ? '<div class="detail-img" data-pzlink="alert-' + a.id + '"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '" data-nodraw="1"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + (al ? ledAttr(al.leds, null) : '') + '>読み込み中…</div></div>'
       : '<div class="detail-img"><div class="noimg">' + (a.type === 'fail' ? '撮影失敗のため写真はありません' : '写真の記録がありません') + '</div></div>';
     const side = al
       ? areaSideHtml(al.leds, al.changes, null, 'この写真では判定していません').replace('<div class="area-side">', '<div class="area-side">' + (al.none ? '<div class="muted" style="margin-bottom:4px">この写真では測っていないので、場所だけです</div>' : ''))

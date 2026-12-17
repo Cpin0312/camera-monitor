@@ -721,19 +721,27 @@ async function ledRun() {
   }
   check($$(w, '#alertDetail .led-list tbody tr').length === 3, 'アラートの詳細にも枠の一覧');
   check($$(w, '#alertDetail tr.chg').length >= 1, '変わった枠に印が付く');
-  // アラートの写真は定期撮影と同じ見せ方(決まった枠の写真+横の監視範囲の一覧)。写真の上の枠は監視範囲の確認の画面と同じ
+  // アラートの写真は定期撮影と同じ見せ方(決まった枠の写真+横の監視範囲の一覧)。写真の上には枠も文字も何も出さない
   {
     check(!!$(w, '#alertDetail .al-photo .al-pcol .detail-img.pz') && !!$(w, '#alertDetail .al-photo > .area-side table.area-tbl'), 'アラートの写真の横に、定期撮影と同じ監視範囲の一覧');
     check(!!$(w, '#alertDetail .al-pcol .pzbar [data-pzb="rr"]'), 'アラートの写真にも拡大・回転の帯');
     const ovl = $(w, '#alertDetail .ovl');
-    check(ovl && !ovl.classList.contains('nodraw') && $$(w, '#alertDetail .led-box').length === 3 && $$(w, '#alertDetail .led-box .led-tag').length === 3, 'アラートの写真の枠は名前つきで出る(監視範囲の確認と同じ)');
-    check($$(w, '#alertDetail .led-box').every((b) => /^(on|off|unk)$/.test([...b.classList].find((c) => /^(on|off|unk)$/.test(c)) || '')), '枠の色は点灯・消灯・測れていないで分かれる');
-    check(!$$(w, '#alertDetail .led-box.chg').length, '写真の枠には確認の画面にない印を付けない(変化は横の一覧で分かる)');
+    check(ovl && ovl.classList.contains('nodraw') && ovl.getAttribute('aria-hidden') === 'true' && $(w, '#alertDetail [data-file][data-nodraw]'), 'アラートの写真の上には枠も文字も何も出さない(定期撮影と同じ)');
     const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'css', 'app.css'), 'utf8');
-    check(/#alertDetail \.led-box\.on \.led-tag \{ color: #30a46c; \}/.test(css) && /\.al-photo \{[^}]*height: clamp\(/.test(css), '枠の字は確認の画面と同じ色、写真の枠は決まった高さ');
+    check(/\.ovl\.nodraw, \.ovl\.nodraw \* \{ visibility: hidden !important;/.test(css) && /\.al-photo \{[^}]*height: clamp\(/.test(css), '描かない枠は見えない、写真の枠は決まった高さ');
+    // 一覧の行を押すと、枠は描かずにその場所へ拡大する(jsdom は大きさを持たないので決める)
+    const P = w.HTMLElement.prototype, IP = w.HTMLImageElement.prototype;
+    const inDetail = (el) => !!(el.closest && el.closest('#alertDetail .detail-img'));
+    Object.defineProperty(P, 'clientWidth', { configurable: true, get() { return inDetail(this) ? 800 : 0; } });
+    Object.defineProperty(P, 'clientHeight', { configurable: true, get() { return inDetail(this) ? 450 : 0; } });
+    Object.defineProperty(IP, 'naturalWidth', { configurable: true, get() { return 1600; } });
+    Object.defineProperty(IP, 'naturalHeight', { configurable: true, get() { return 900; } });
+    const holder = $(w, '#alertDetail .detail-img');
     const arow = $(w, '#alertDetail table.area-tbl tr[data-lid]');
     click(w, arow, 'アラートの監視範囲の行'); await sleep(50);
-    check(arow.classList.contains('sel'), 'アラートの一覧の行を押すと、その監視範囲へ移動する');
+    const st = w.CMUI.pzState(holder);
+    check(arow.classList.contains('sel') && st.s > 1 && ovl.classList.contains('nodraw'), 'アラートの一覧の行を押すと、枠は描かずにその監視範囲へ拡大する: ' + st.s.toFixed(2) + '倍');
+    for (const [o, k] of [[P, 'clientWidth'], [P, 'clientHeight'], [IP, 'naturalWidth'], [IP, 'naturalHeight']]) Reflect.deleteProperty(o, k);
     click(w, $(w, '#alertDetail .pzbar [data-pzb="reset"]'), '全体'); await sleep(50);
   }
   // アラートの一覧は上が古く下が新しい。ふだんは一番下(最新)を見せ、自分で上へ動かしたらその場所を保つ
