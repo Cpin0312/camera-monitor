@@ -2662,7 +2662,7 @@
       const item = e.target.closest('.cam-item');
       if (item) {
         selectCam(item.dataset.cam);
-        if (ui.tab !== 'shoot' && ui.tab !== 'live') setTab('shoot');
+        if (ui.tab !== 'shoot') setTab('shoot'); // どのタブにいても、そのカメラの定期撮影へ移る
       }
     });
     $('#camList').addEventListener('keydown', (e) => {

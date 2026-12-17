@@ -260,6 +260,15 @@ async function demoRun() {
   click(w, $(w, '[data-day="-1"]'), '前の日'); await sleep(300);
   check(/この日の記録はありません/.test(text(w, '.mainimg')), '前の日は記録なしと出る');
   click(w, $(w, '[data-day="today"]'), '今日'); await sleep(300);
+  // 左のカメラ一覧を押すと、どのタブからでもそのカメラの定期撮影へ移る
+  for (const t of ['live', 'alert', 'history', 'settings']) {
+    const tb = $(w, '.tab[data-tab="' + t + '"]');
+    if (!tb) continue;
+    click(w, tb, 'tab ' + t); await sleep(300);
+    click(w, $(w, '.cam-item[data-cam="demo_cam2"]'), 'カメラ2'); await sleep(400);
+    check(w.CMUI.tab === 'shoot' && w.CMUI.camId === 'demo_cam2' && $(w, '.tab[data-tab="shoot"]').classList.contains('sel'), t + 'タブで左のカメラを押すと、そのカメラの定期撮影タブへ移る');
+    click(w, $(w, '.cam-item[data-cam="demo_cam1"]'), 'カメラ1'); await sleep(300);
+  }
   // カメラ4(写真が時々止まる)
   click(w, $(w, '.cam-item[data-cam="demo_cam4"]'), 'カメラ4'); await sleep(400);
   log('  カメラ4の状態:', text(w, '.band .chip'), '/', text(w, '.kv').replace(/\s+/g, ' ').slice(0, 160));
