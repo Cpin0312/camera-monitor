@@ -402,7 +402,22 @@
   }
   function noticeHtml() {
     const out = [];
+    // カメラを追加したときの取り込み(進み具合)
+    for (const id of Object.keys(CM.importing || {})) {
+      const p = CM.importing[id];
+      const pct = p.total ? Math.floor(p.done * 100 / p.total) : 0;
+      out.push('<div class="banner notice" data-notice="import-run"><span class="grow"><b>' + esc(p.name) + ': フォルダの写真を取り込み中 ' + p.done + '/' + p.total + '</b>' +
+        '(古い順に記録しています。終わるまで、このページを開いたままにしてください。)</span>' +
+        '<progress max="' + p.total + '" value="' + p.done + '" title="' + pct + '%"></progress></div>');
+    }
     for (const nt of CM.notices || []) {
+      if (nt.kind === 'import') {
+        out.push('<div class="banner notice" data-notice="' + esc(nt.id) + '"><span class="grow">' + esc(nt.name) + 'のフォルダにあった写真 ' + nt.count + ' 枚を、古い順に記録しました' +
+          (nt.from ? '(' + U.fmtDateTime(nt.from) + '〜' + U.fmtDateTime(nt.to) + ')' : '') + '。' +
+          (nt.alerts ? '<b>アラートの条件に当たった写真が ' + nt.alerts + ' 枚ありました。</b>前からある写真なので、アラートは作らず知らせていません(撮影記録で見られます)。' : 'アラートの条件に当たった写真はありませんでした。') + '</span>' +
+          '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
+        continue;
+      }
       if (nt.kind !== 'catchup') continue;
       const head = nt.why === 'late' ? '確認が遅れていた間の写真' : '閉じていた間に増えた写真';
       const per = nt.cams.map((c) => esc(c.name) + ' ' + c.checked + '枚').join('、');
@@ -414,23 +429,28 @@
         (al ? '<button class="primary" data-act="notice-alerts" data-nt="' + esc(nt.id) + '">アラートを見る</button>' : '') +
         '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
     }
+    if (!CM.sharedRoot && !(root.CMDemo && root.CMDemo.active)) {
+      out.push('<div class="banner notice lag" data-notice="tool"><span class="grow"><b>設定ファイルの置き場所(このHTMLがあるフォルダ)がまだ選ばれていません。</b>' +
+        (CM.legacy ? '前の版でこのPCに置いていた設定を表示しています。選ぶと、この設定で設定ファイルを作ります。' : '選ぶまで、設定は保存されません(このページを閉じると消えます)。') +
+        '</span><button class="primary" data-act="shared-choose">このHTMLがあるフォルダを選ぶ</button></div>');
+    }
     if (CM.sharedRoot && !CM.needSharedPermission) {
       const sh = CM.shared;
       if (sh.writeError) {
-        out.push('<div class="banner notice lag" data-notice="shared-write"><span class="grow"><b>設定ファイルに書けませんでした。</b>' + esc(sh.writeError) + ' このPCで変えた設定は、まだこのPCだけにあります。</span>' +
+        out.push('<div class="banner notice lag" data-notice="shared-write"><span class="grow"><b>設定ファイルに書けませんでした。</b>' + esc(sh.writeError) + ' 変えた設定は、まだ設定ファイルに入っていません(このページを閉じると消えます)。</span>' +
           '<button class="primary" data-act="shared-retry">許可して書き直す</button><button data-act="shared-export">設定を書き出す</button></div>');
       } else if (sh.conflict) {
         out.push('<div class="banner notice lag" data-notice="shared-conflict"><span class="grow"><b>設定ファイルは、ほかのPCで先に書き換えられていました。</b>消してしまわないように、このPCの変更はまだ設定ファイルに書いていません。</span>' +
           '<button data-act="shared-revert">設定ファイルに合わせる</button><button data-act="shared-write">このPCの設定で上書きする</button></div>');
       }
       if (sh.status === 'missing') {
-        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">ツールのフォルダ「' + esc(CM.sharedRoot.name) + '」に設定ファイル(' + CM.SHARED_FILE + ')がありません。このPCの設定で動いています。</span><button class="primary" data-act="shared-create">このPCの設定で作る</button><button data-act="shared-reload">読み直す</button></div>');
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">ツールのフォルダ「' + esc(CM.sharedRoot.name) + '」に設定ファイル(' + CM.SHARED_FILE + ')がありません。今の画面の設定で作ってください。作るまで、設定の変更は保存されません。</span><button class="primary" data-act="shared-create">今の設定で作る</button><button data-act="shared-reload">読み直す</button></div>');
       } else if (sh.status === 'error') {
-        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">設定ファイルを読めませんでした(' + esc(sh.error || '') + ')。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">設定ファイルを読めませんでした(' + esc(sh.error || '') + ')。読めるまで、設定の変更は保存されません。ファイルを直すか、ほかのPCで書き直してから「読み直す」を押してください。</span><button data-act="shared-reload">読み直す</button></div>');
       } else if (CM.sharedDiffers() && !sh.writeError && !sh.conflict) {
         const key = JSON.stringify(CM.settings).length + ':' + (sh.fileTime || 0);
         if (ui.diffHidden !== key) {
-          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>このPCの設定は、設定ファイルと違います。</b>このPCだけの変更です。全員に反映するには、設定ファイルに書き込んでください(書き込めないときは、設定を書き出してツールのフォルダの ' + CM.SHARED_FILE + ' と差し替えます)。設定ファイルが変わると、ほかのPCの設定もそれに合わせます。</span>' +
+          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>画面の設定は、設定ファイルと違います。</b>まだ保存されていない変更です。全員に反映するには、設定ファイルに書き込んでください(書き込めないときは、設定を書き出してツールのフォルダの ' + CM.SHARED_FILE + ' と差し替えます)。設定ファイルが変わると、ほかのPCの設定もそれに合わせます。</span>' +
             '<button class="primary" data-act="shared-write">設定ファイルに書き込む</button><button data-act="shared-export">設定を書き出す</button><button data-act="shared-revert">設定ファイルの内容に戻す</button><button data-act="shared-hide" data-key="' + esc(key) + '">閉じる</button></div>');
         }
       }
@@ -608,7 +628,6 @@
     const statusRows =
       '<tr><th>撮影間隔</th><td>' + cam.interval + '分</td></tr>' +
       '<tr><th>次回撮影</th><td>' + (next ? U.hm(new Date(next)) + '(あと' + left + '分)' : '一時停止中') + '</td></tr>' +
-      '<tr><th>保存期間</th><td>' + (n.recordDays > 0 ? n.recordDays + '日' : '期限なし') + '</td></tr>' +
       '<tr><th>保存先</th><td title="' + esc(CM.backend ? CM.backend.label : '') + '">' + esc(CM.backend ? CM.backend.label : '未接続') + '</td></tr>';
     view.innerHTML =
       '<div class="shoot">' +
@@ -1037,8 +1056,6 @@
       // 数値
       '<div class="panel wide"><h3>数値</h3><div class="form" style="grid-template-columns:260px 1fr 260px 1fr">' +
       numRow('defaultInterval', '取得の間隔の初期値(新しいカメラ)', '分', 1, 1440) +
-      numRow('recordDays', '撮影記録の保存期間', '日(0は消さない)', 0, 3650) +
-      numRow('alertDays', 'アラートの記録の保存期間', '日(0は消さない)', 0, 3650) +
       numRow('liveReload', 'ライブの読み直し間隔', '秒', 1, 3600) +
       numRow('nonewCount', '新しい写真がないとき、知らせるまでの連続回数', '回(カメラごとに変えられます)', 1, 1000) +
       numRow('defaultSens', 'アラートの感度の初期値', '%', 0.1, 100, 0.1) +
@@ -1891,8 +1908,8 @@
       const rows = [
         row(demo ? true : CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : false, '設定ファイルの置き場所', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : 'まだ選んでいません') + '</span><button data-su="shared"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button></div>' +
           (CM.htmlFolderPath() ? '<div>このHTMLの場所: <b>' + esc(CM.htmlFolderPath()) + '</b></div>' : '') +
-          (CM.sharedRoot && CM.shared.status === 'missing' ? '<div class="row" style="margin-top:6px"><b>この中に ' + CM.SHARED_FILE + ' がありません。</b><button class="primary" data-su="shared-create">このPCの設定で作る</button></div>' : '') +
-          '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の置き場所を開けないので、各PCで一度だけこのHTMLがあるフォルダを選んでください(書き込みの許可を聞かれます)。ファイルがなければ、このPCの今の設定で作ります。</div>'),
+          (CM.sharedRoot && CM.shared.status === 'missing' ? '<div class="row" style="margin-top:6px"><b>この中に ' + CM.SHARED_FILE + ' がありません。</b><button class="primary" data-su="shared-create">今の設定で作る</button></div>' : '') +
+          '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の置き場所を開けないので、各PCで一度だけこのHTMLがあるフォルダを選んでください(書き込みの許可を聞かれます)。ファイルがなければ、今の画面の設定で作ります。PCの中には設定を置きません。</div>'),
         row(!!CM.pc, 'このPCの名前', '<div class="row"><input type="text" id="suPc" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:200px"><button data-su="pc">このPCに覚えさせる</button></div><div class="muted">対応の記録に名前といっしょに付きます。</div>'),
         row(cams.length ? cams.every((c) => CM.camReady(c)) : 'opt', 'カメラの写真のフォルダ', !cams.length
           ? '<span class="muted">カメラを追加するときに、写真のフォルダの絶対パスを入れて、そのフォルダを選びます。</span>'
@@ -2332,7 +2349,8 @@
       const what = { settings: $('#rsSettings').checked, records: $('#rsRecords').checked };
       const names = [what.settings && '設定(カメラ・エリア・アラートの段階など)', what.records && '撮影記録とアラート'].filter(Boolean);
       if (!names.length) { tell('消すものを1つ以上選んでください。'); return; }
-      if (!(await ask('次のものを消して、最初の状態に戻しますか。\n\n・' + names.join('\n・') + '\n\n消したものは元に戻せません。元の写真フォルダの写真には触りません。', '初期化する', { danger: true }))) return;
+      const allPcs = what.settings && CM.sharedRoot ? '\n\n設定は設定ファイル(' + CM.SHARED_FILE + ')にあるので、全員のPCの設定が最初の状態になります。' : '';
+      if (!(await ask('次のものを消して、最初の状態に戻しますか。\n\n・' + names.join('\n・') + allPcs + '\n\n消したものは元に戻せません。元の写真フォルダの写真には触りません。', '初期化する', { danger: true }))) return;
       await CM.resetData(what);
       ui.draft = JSON.parse(JSON.stringify(CM.settings));
       ui.draftDirty = false;
@@ -2362,22 +2380,22 @@
 
   function sharedPanel() {
     const sh = CM.shared;
-    const st = !CM.sharedRoot ? '<b>まだ選んでいません</b>(このPCだけの設定で動いています)'
+    const st = !CM.sharedRoot ? '<b>まだ選んでいません</b>(選ぶまで、設定は保存されません)'
       : CM.needSharedPermission ? 'ツールのフォルダの使用をもう一度許可してください(上の「許可する」)'
         : sh.status === 'missing' ? 'ツールのフォルダに ' + CM.SHARED_FILE + ' がありません'
           : sh.status === 'error' ? '設定ファイルを読めませんでした(' + esc(sh.error || '') + ')'
             : sh.writeError ? '<b>設定ファイルに書けませんでした</b>(' + esc(sh.writeError) + ')'
               : sh.conflict ? '<b>ほかのPCが先に書き換えていたので、このPCの変更は書いていません</b>'
-                : CM.sharedDiffers() ? '<b>このPCで変えた設定があり、設定ファイルと違います</b>' : '設定ファイルと同じです(このPCで変えると設定ファイルにも書きます)';
+                : CM.sharedDiffers() ? '<b>画面の設定が設定ファイルと違います(まだ保存されていません)</b>' : '設定ファイルと同じです(設定を変えると、このファイルに書きます)';
     return '<div class="panel wide" id="sharedPanel"><h3>設定ファイル(全員で同じ設定を使う)</h3><div class="form">' +
       '<label>ツールのフォルダ</label><div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '未選択') + '</span>' +
       '<button data-act="shared-choose"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button>' +
-      (CM.sharedRoot && CM.shared.status === 'missing' ? '<button class="primary" data-act="shared-create">このPCの設定で作る</button>' : '') +
+      (CM.sharedRoot && CM.shared.status === 'missing' ? '<button class="primary" data-act="shared-create">今の設定で作る</button>' : '') +
       (CM.sharedRoot && CM.shared.status !== 'missing' ? '<button data-act="shared-write">設定ファイルに書き込む</button>' : '') +
       (CM.sharedRoot ? '<button data-act="shared-reload">今すぐ読み直す</button><button data-act="shared-revert"' + (sh.settings ? '' : ' disabled') + '>設定ファイルの内容に戻す</button>' : '') + '</div>' +
       (CM.htmlFolderPath() ? '<label>このHTMLの場所</label><div>' + esc(CM.htmlFolderPath()) + '</div>' : '') +
       '<label>状態</label><div>' + st + (sh.readAt ? '<span class="muted">  最後に読んだ時刻 ' + U.fmtDateTime(sh.readAt) + (sh.fileTime ? '、ファイルの更新 ' + U.fmtDateTime(sh.fileTime) : '') + '</span>' : '') + '</div>' +
-      '<div class="full muted">設定は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置きます。起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読み、どのPCで設定を変えてもこのファイルに書くので、全員が同じ設定になります。' +
+      '<div class="full muted">設定は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' 1つだけに置きます(PCの中には置きません)。起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読み、どのPCで設定を変えてもこのファイルに書くので、全員が同じ設定になります。' +
       'ブラウザは自分の置き場所を開けないため、各PCで一度だけこのHTMLがあるフォルダを選びます。書く前に読み直し、ほかのPCが先に書き換えていたら上書きせずに知らせます。PC名・操作者名・記録は入りません。</div>' +
       '<label>設定を書き出す</label><div class="row"><button data-act="export-settings">設定を書き出す</button>' +
       '<span class="muted">' + CM.SHARED_FILE + ' をこのPCに保存します(控えや、書き込めないフォルダに手で置くとき用)。</span></div>' +

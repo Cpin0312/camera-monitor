@@ -516,3 +516,5 @@ table.alerts-t td.act button { background: none; border-color: #5a6578; padding:
 .tl-col .lab { font-size: 13px; color: #cfd6e2; }
 .tl-col:not(.hr) .lab, .tl-col:not(.hr) .tick { visibility: hidden; }
 @media (max-width: 1700px) { .tl-col .tl-seg { width: 24px; height: 24px; } .tl-cols::before { top: 12px; } .tl-col .lab { font-size: 11px; } }
+
+.banner progress { width: 160px; height: 12px; margin-left: 8px; }

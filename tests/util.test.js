@@ -61,4 +61,6 @@ test('設定の補完', () => {
   assert.strictEqual(S.normalize({ cameras: [{ id: 'c', alerts: { region: { on: true } } }] }).cameras[0].alerts.region, undefined, '前の版の「指定範囲の変化」は読み込むと消える');
   assert.ok(s.stages.some((x) => x.done), '対応済の段階がひとつはある');
   assert.deepStrictEqual(S.listNumbers('0, 30、60 x', [1]), [0, 30, 60]);
+  assert.strictEqual(S.defaultSettings().numbers.recordDays, undefined, '記録の保存期間の設定はない(自動では消さない)');
+  assert.strictEqual(S.normalize({ numbers: { recordDays: 30, alertDays: 10 } }).numbers.recordDays, undefined, '前の版の保存期間は読み込むと消える');
 });

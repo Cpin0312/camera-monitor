@@ -21,8 +21,6 @@
   function defaultNumbers() {
     return {
       defaultInterval: 15,   // 写真を取得する間隔の初期値(分)
-      recordDays: 90,        // 撮影記録の保存期間(日)
-      alertDays: 0,          // アラートの記録の保存期間(日、0は消さない)
       liveReload: 5,         // ライブの読み直し間隔(秒)
       nonewCount: 3,         // 新しい写真がないとき、何回続いたら知らせるか(フォルダが開けないときはすぐ知らせる)
       defaultSens: 10,       // アラートの感度の初期値(差の割合 %)
@@ -146,6 +144,7 @@
     const d = defaultSettings();
     const out = Object.assign({}, d, s || {});
     out.numbers = Object.assign({}, d.numbers, (s && s.numbers) || {});
+    delete out.numbers.recordDays; delete out.numbers.alertDays; // 前の版の保存期間(記録は自動で消さなくなった)
     out.notify = Object.assign({}, d.notify, (s && s.notify) || {});
     for (const k of Object.keys(d.notify)) out.notify[k] = Object.assign({}, d.notify[k], out.notify[k] || {});
     if (!Array.isArray(out.users) || !out.users.length) out.users = d.users;

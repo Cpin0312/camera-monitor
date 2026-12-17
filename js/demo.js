@@ -235,7 +235,7 @@
     CM.sourceRoot = sourceRoot;
     CM.sourceOk = true;
     CM.now = () => DemoClock.now();
-    await CM.backend.writeText('settings.json', JSON.stringify(demoSettings()));
+    CM.settings = root.CMSettings.normalize(demoSettings()); // デモの設定はページの中だけ(ツールのフォルダを選ぶまで)
     await CM.loadAll();
     CM.silent = true;
     const now = Date.now();
