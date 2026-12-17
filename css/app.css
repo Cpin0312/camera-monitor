@@ -280,6 +280,8 @@ body.colr-drag, body.colr-drag * { cursor: col-resize !important; user-select: n
 .su-list td.st.ok { color: var(--green); }
 .su-list td.st.todo { color: var(--yellow); }
 .su-list td.st.opt { color: var(--sub); }
+.su-cams { border-collapse: collapse; margin-bottom: 6px; }
+.su-cams td { padding: 3px 10px 3px 0; vertical-align: middle; }
 .su-list td.what { white-space: nowrap; font-weight: bold; }
 .su-list .row { flex-wrap: wrap; }
 

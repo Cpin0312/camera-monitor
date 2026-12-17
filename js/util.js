@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp'];
+  const IMAGE_EXT = ['jpg', 'jpeg', 'jpe', 'jfif', 'png', 'bmp', 'gif', 'webp'];
 
   function pad(n, w) {
     return String(n).padStart(w || 2, '0');
@@ -54,57 +54,25 @@
     return IMAGE_EXT.indexOf(name.slice(i + 1).toLowerCase()) >= 0;
   }
 
-  /* ファイル名の日時の形式。YYYY MM DD HH mm ss を使う。
-   * 例: "YYYYMMDD_HHmmss" なら "cam1_20261216_093000.jpg" から日時を読み取る。
-   * 形式の文字以外は何にでも合うようにして、ファイル名の中から探す。 */
-  function filenameDateRegex(format) {
-    const tokens = { YYYY: '(\\d{4})', MM: '(\\d{2})', DD: '(\\d{2})', HH: '(\\d{2})', mm: '(\\d{2})', ss: '(\\d{2})' };
-    const order = [];
-    let src = '';
-    let i = 0;
-    while (i < format.length) {
-      let hit = null;
-      for (const t of ['YYYY', 'MM', 'DD', 'HH', 'mm', 'ss']) {
-        if (format.startsWith(t, i)) { hit = t; break; }
-      }
-      if (hit) {
-        src += tokens[hit];
-        order.push(hit);
-        i += hit.length;
-      } else {
-        src += format[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        i += 1;
-      }
+  /* カメラのフォルダの書き方をそろえる。「\\」は「/」に、前後の空白と「/」は取る。
+   * 「C:\\写真\\camera01」のように親フォルダ(rootName)の名前から書いてあれば、その後ろだけにする */
+  function normFolder(folder, rootName) {
+    let parts = String(folder || '').replace(/\\/g, '/').split('/').map((p) => p.trim()).filter((p) => p && p !== '.');
+    if (rootName) {
+      const i = parts.lastIndexOf(rootName);
+      if (i >= 0) parts = parts.slice(i + 1);
     }
-    return { re: new RegExp(src), order: order };
+    if (parts.length && /^[A-Za-z]:$/.test(parts[0])) parts = parts.slice(1);
+    return parts.join('/');
   }
 
-  function parseFilenameDate(name, format) {
-    if (!format) return null;
-    const { re, order } = filenameDateRegex(format);
-    const m = re.exec(name);
-    if (!m) return null;
-    const v = { YYYY: 1970, MM: 1, DD: 1, HH: 0, mm: 0, ss: 0 };
-    order.forEach((t, k) => { v[t] = parseInt(m[k + 1], 10); });
-    const d = new Date(v.YYYY, v.MM - 1, v.DD, v.HH, v.mm, v.ss);
-    if (isNaN(d.getTime()) || d.getMonth() !== v.MM - 1) return null;
-    return d.getTime();
-  }
-
-  /* 写真の一覧 [{name, lastModified}] から1枚選ぶ。
-   * pick: 'latest' は更新日時がいちばん新しいもの、'filename' はファイル名の日時がいちばん新しいもの。 */
-  function pickImage(files, pick, format) {
+  /* 写真の一覧 [{name, lastModified}] から、更新日時がいちばん新しい1枚を選ぶ */
+  function pickImage(files) {
     let best = null;
     let bestKey = -Infinity;
     for (const f of files) {
       if (!isImageName(f.name)) continue;
-      let key;
-      if (pick === 'filename') {
-        key = parseFilenameDate(f.name, format);
-        if (key == null) continue;
-      } else {
-        key = f.lastModified || 0;
-      }
+      const key = f.lastModified || 0;
       if (key > bestKey || (key === bestKey && best && f.name > best.name)) {
         best = f;
         bestKey = key;
@@ -192,7 +160,7 @@
 
   const api = {
     IMAGE_EXT, pad, uid, ymd, ym, hm, hms, fmtDateTime, startOfDay, parseYmd,
-    isImageName, filenameDateRegex, parseFilenameDate, pickImage, diffPercent,
+    isImageName, normFolder, pickImage, diffPercent,
     nextSlot, thinRecords, worstResult, RESULT_RANK, toCsv, csvEscape, escapeHtml, clampNum,
   };
 

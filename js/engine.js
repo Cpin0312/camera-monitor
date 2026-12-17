@@ -87,11 +87,13 @@
       CM.needSourcePermission = !CM.sourceOk;
     }
     if (CM.backend) await CM.loadAll();
+    await CM.loadCamDirs();
     const sh = await ST.meta.get('sharedDir');
     if (sh) {
       CM.sharedRoot = sh;
       CM.sharedOk = await ST.ensurePermission(sh, 'read', false);
-      CM.needSharedPermission = !CM.sharedOk;
+      // 設定を変えたら設定ファイルにも書くので、書き込みの許可も要る(切れていたら「許可する」で取り直す)
+      CM.needSharedPermission = !CM.sharedOk || !(await ST.ensurePermission(sh, 'readwrite', false));
       if (CM.sharedOk && CM.backend) await CM.loadShared(false);
     }
     CM.startScheduler();
@@ -113,33 +115,49 @@
       CM.sourceOk = await ST.ensurePermission(CM.sourceRoot, 'read', true);
       CM.needSourcePermission = !CM.sourceOk;
     }
+    for (const id of Object.keys(CM.camDirs)) {
+      if (CM.camDirOk[id] || !CM.camera(id)) continue;
+      CM.camDirOk[id] = await ST.ensurePermission(CM.camDirs[id], 'read', true);
+      if (CM.camDirOk[id]) CM.runtime(id).nextDue = null;
+    }
     if (CM.needSharedPermission && CM.sharedRoot) {
-      CM.sharedOk = await ST.ensurePermission(CM.sharedRoot, 'read', true);
-      CM.needSharedPermission = !CM.sharedOk;
+      // 書き込みも許可してもらう。断られたら読むだけの許可で動く(設定の変更は共有に書けない)
+      const rw = await ST.ensurePermission(CM.sharedRoot, 'readwrite', true);
+      CM.sharedOk = rw || await ST.ensurePermission(CM.sharedRoot, 'read', true);
+      CM.needSharedPermission = false;
       if (CM.sharedOk && CM.backend) await CM.loadShared(false);
+      if (CM.sharedOk && CM.backend && CM.sharedDiffers()) await CM.syncShared({}).catch((e) => console.error(e));
     }
     CM.emit('change');
     CM.catchUpAll('open').catch((e) => console.error(e));
   };
 
   /* ---------- 共有の設定 ----------
-   * ツールのHTMLと同じ共有フォルダに置いた設定ファイルを、起動のたびと決まった間隔で読む。
-   * 共有フォルダは読むだけで、書き込みはしない。
-   * 決まり: 共有のファイルが新しくなったら(または初めて読んだら)、その内容をこのPCの設定にする。
-   * このPCで変えた設定は、共有のファイルが差し替わるまでこのPCだけに残る(画面の上に「違います」と出す)。 */
+   * ツールのHTMLと同じツールのフォルダに置いた設定ファイルを、起動のたびと決まった間隔で読む。
+   * 決まり: 設定ファイルが新しくなったら(または初めて読んだら)、その内容をこのPCの設定にする。
+   * ツールのフォルダを選んだときにファイルがなければ、このPCの今の設定で作る。
+   * このPCで設定を変えたら、設定ファイルにも書く。書く前に読み直し、ほかのPCが先に書き換えていたら上書きしない。
+   * 書けないとき(許可がない、読み取り専用のフォルダなど)は、画面の上に出す。 */
   CM.SHARED_FILE = 'camera-monitor-settings.json';
-  CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null };
+  CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null, writeError: null, conflict: false };
   const SHARED_STAMP_KEY = 'cm.sharedStamp';
   const stampKey = () => (root.CMDemo && root.CMDemo.active ? 'cm.demoSharedStamp' : SHARED_STAMP_KEY);
 
   CM.chooseSharedFolder = async function (handle) {
-    const h = handle || await root.showDirectoryPicker({ id: 'cm-shared', mode: 'read' });
-    try { await ST.meta.set('sharedDir', h); } catch (e) { console.warn('共有フォルダの場所を覚えられませんでした', e); }
+    const h = handle || await root.showDirectoryPicker({ id: 'cm-shared', mode: 'readwrite' });
+    try { await ST.meta.set('sharedDir', h); } catch (e) { console.warn('ツールのフォルダの場所を覚えられませんでした', e); }
     CM.sharedRoot = h;
     CM.sharedOk = true;
     CM.needSharedPermission = false;
     localStorage.removeItem(stampKey());
-    const res = await CM.loadShared(true);
+    // 前のツールのフォルダで読んだ内容は使わない
+    CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null, writeError: null, conflict: false };
+    let res = await CM.loadShared(true);
+    // まだ設定ファイルがなければ、このPCの今の設定で作る
+    if (res === 'missing' && CM.backend) {
+      const w = await CM.syncShared({ prompt: true });
+      if (w === 'created') res = 'created';
+    }
     CM.emit('change');
     return res;
   };
@@ -150,11 +168,11 @@
     CM.sharedOk = false;
     CM.needSharedPermission = false;
     localStorage.removeItem(stampKey());
-    CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null };
+    CM.shared = { status: null, settings: null, fileTime: null, readAt: null, error: null, writeError: null, conflict: false };
     CM.emit('change');
   };
 
-  /* 共有のファイルを読む。force なら、前に読んだときと同じファイルでもこのPCの設定にする。
+  /* 設定ファイルを読む。force なら、前に読んだときと同じファイルでもこのPCの設定にする。
    * 返す値: 'applied'(反映した) / 'same'(変わっていない) / 'missing'(ファイルがない) / 'error'(読めない) / null(共有を使っていない) */
   CM.loadShared = async function (force) {
     if (!CM.sharedRoot || !CM.sharedOk) return null;
@@ -165,6 +183,7 @@
       file = await fh.getFile();
     } catch (e) {
       CM.shared.status = e && e.name === 'NotFoundError' ? 'missing' : 'error';
+      if (CM.shared.status === 'missing') { CM.shared.settings = null; CM.shared.fileTime = null; }
       CM.shared.error = CM.shared.status === 'missing' ? null : (e && e.message) || String(e);
       CM.emit('change');
       return CM.shared.status;
@@ -186,15 +205,79 @@
     if (!force && localStorage.getItem(stampKey()) === stamp) { CM.shared.status = 'same'; CM.emit('change'); return 'same'; }
     const first = !localStorage.getItem(stampKey());
     localStorage.setItem(stampKey(), stamp);
+    const lost = CM.shared.conflict;
+    CM.shared.conflict = false;
     const changed = JSON.stringify(CM.settings) !== JSON.stringify(CM.shared.settings);
     if (changed) await CM.applySettings(CM.shared.settings);
     CM.shared.status = 'applied';
-    if (changed) CM.emit('info', first || force ? '共有の設定を読み込みました。' : '共有の設定が新しくなったので、このPCの設定に反映しました(' + U.fmtDateTime(file.lastModified) + ' のファイル)。');
+    if (changed) CM.emit('info', lost ? 'ほかのPCが設定ファイルを先に変えていたので、そちらにそろえました。このPCで変えた分は入っていないので、必要ならもう一度変えてください。'
+      : first || force ? '設定ファイルを読み込みました。' : '設定ファイルが新しくなったので、このPCの設定に反映しました(' + U.fmtDateTime(file.lastModified) + ' のファイル)。');
     CM.emit('change');
     return 'applied';
   };
 
-  /* このPCの設定が、共有の設定と違うか */
+  /* ツールのフォルダの設定ファイルに、このPCの今の設定を書く。
+   * opts.prompt: 書き込みの許可をその場で求める(ボタンを押したときだけ)
+   * opts.force: ほかのPCが先に書き換えていても上書きする(「設定ファイルに書き込む」を押したとき)
+   * 返す値: 'created' / 'written' / 'same'(同じなので書かない) / 'conflict'(ほかのPCが先に変えた) / 'noperm' / 'error' / null(共有を使っていない・読めていない) */
+  CM.syncShared = async function (opts) {
+    opts = opts || {};
+    const h = CM.sharedRoot;
+    if (!h || !CM.sharedOk || !CM.backend) return null;
+    if (CM.shared.status === 'error' && !opts.force) return null; // 読めないファイルを勝手に上書きしない
+    if (!CM.shared.settings && CM.shared.status !== 'missing') return null; // まだ読んでいない
+    if (!opts.force && CM.shared.settings && !CM.sharedDiffers()) return 'same';
+    const fail = (msg) => { CM.shared.writeError = msg; CM.emit('change'); };
+    if (!(await ST.ensurePermission(h, 'readwrite', !!opts.prompt))) {
+      fail('このPCには、ツールのフォルダ「' + h.name + '」に書き込む許可がありません。');
+      return 'noperm';
+    }
+    // 書く前に読み直す。前にこのPCが読んだときから変わっていたら、ほかのPCの変更なので消さない
+    let cur = null;
+    try {
+      const f = await (await h.getFileHandle(CM.SHARED_FILE)).getFile();
+      cur = f.lastModified + ':' + f.size;
+    } catch (e) {
+      if (!e || e.name !== 'NotFoundError') { fail('設定ファイルを読み直せませんでした(' + ((e && e.message) || e) + ')。'); return 'error'; }
+    }
+    if (!opts.force && cur && cur !== localStorage.getItem(stampKey())) {
+      CM.shared.conflict = true;
+      CM.emit('change');
+      return 'conflict';
+    }
+    try {
+      const fh = await h.getFileHandle(CM.SHARED_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(new Blob([CM.sharedExportText()], { type: 'application/json' }));
+      await w.close();
+    } catch (e) {
+      fail('ツールのフォルダ「' + h.name + '」に設定ファイルを書き込めませんでした(' + ((e && e.message) || e) + ')。フォルダが読み取り専用の可能性があります。');
+      return 'error';
+    }
+    CM.shared.writeError = null;
+    CM.shared.conflict = false;
+    await CM.loadShared(true);
+    return cur ? 'written' : 'created';
+  };
+
+  /* ボタンから書く。overwrite が偽なら、もうファイルがあるときは書かずに読む。書けなければ理由を投げる */
+  CM.writeSharedFile = async function (overwrite) {
+    if (!CM.sharedRoot) throw new Error('ツールのフォルダが選ばれていません');
+    if (!overwrite) {
+      let exists = false;
+      try { await CM.sharedRoot.getFileHandle(CM.SHARED_FILE); exists = true; } catch (e) { exists = false; }
+      if (exists) return CM.loadShared(true);
+    }
+    const r = await CM.syncShared({ prompt: true, force: true });
+    if (r === 'noperm' || r === 'error') {
+      const e = new Error(CM.shared.writeError + ' 「設定を書き出す」で保存したファイルを、ツールのフォルダに手で置くこともできます。');
+      e.name = r === 'noperm' ? 'NoWritePermission' : 'WriteFailed';
+      throw e;
+    }
+    return r;
+  };
+
+  /* このPCの設定が、設定ファイルと違うか */
   CM.sharedDiffers = function () {
     return !!(CM.sharedRoot && CM.shared.settings && JSON.stringify(S.normalize(CM.settings)) !== JSON.stringify(CM.shared.settings));
   };
@@ -278,6 +361,11 @@
   CM.saveSettings = async function () {
     if (!CM.backend) return;
     await CM.backend.writeText('settings.json', JSON.stringify(CM.settings, null, 2));
+    // 共有を使っていれば、設定ファイルにも書く(同じなら書かない)
+    if (CM.sharedRoot && CM.sharedOk) {
+      const r = await CM.syncShared({}).catch((e) => { console.error(e); return 'error'; });
+      if (r === 'written' || r === 'created') CM.emit('info', '設定ファイルにも書きました。ほかのPCにも順に反映されます。');
+    }
   };
 
   /* 設定を入れ替えて保存する(設定タブの「保存」) */
@@ -357,40 +445,177 @@
   };
 
   /* ---------- 写真の元のフォルダを読む ---------- */
+  /* ---------- カメラごとの写真のフォルダ ----------
+   * 設定には写真のフォルダの絶対パス(cam.path)を書き、全員で同じものを使う。
+   * ブラウザはパスからフォルダを開けないので、各PCは初回にそのフォルダを一度選ぶ。選んだフォルダはこのPCのブラウザが覚え、
+   * 次からは使う許可だけ求め直す。ファイル名・フォルダ名の決まりはない(更新日時がいちばん新しい写真を使う) */
+  CM.camDirs = {};   // カメラのid → 選んだフォルダ
+  CM.camDirOk = {};  // カメラのid → 使う許可があるか
+  CM.tempDirs = {};  // カメラの設定画面で選んだが、まだ保存していないフォルダ
+  const camDirsKey = () => (root.CMDemo && root.CMDemo.active ? null : 'camDirs');
+  CM.loadCamDirs = async function () {
+    CM.camDirs = {};
+    CM.camDirOk = {};
+    if (!camDirsKey()) return;
+    let saved = null;
+    try { saved = await ST.meta.get(camDirsKey()); } catch (e) { saved = null; }
+    for (const id of Object.keys(saved || {})) {
+      CM.camDirs[id] = saved[id];
+      CM.camDirOk[id] = await ST.ensurePermission(saved[id], 'read', false);
+    }
+  };
+  async function saveCamDirs() {
+    if (!camDirsKey()) return;
+    try { await ST.meta.set(camDirsKey(), Object.assign({}, CM.camDirs)); } catch (e) { console.warn('カメラのフォルダの場所を覚えられませんでした', e); }
+  }
+  /* カメラの写真のフォルダを選ぶ画面を出す */
+  CM.pickCamFolder = function () { return root.showDirectoryPicker({ id: 'cm-camera', mode: 'read' }); };
+  /* 選んだフォルダをカメラに決める(このPCで覚える) */
+  CM.setCamFolder = async function (camId, h) {
+    const changed = CM.camDirs[camId] !== h;
+    CM.camDirs[camId] = h;
+    CM.camDirOk[camId] = true;
+    delete CM.tempDirs[camId];
+    await saveCamDirs();
+    const r = CM.runtime(camId);
+    r.nextDue = null;
+    if (changed) { r.lastFile = null; r.prevLeds = null; r.prevGray = null; } // 別のフォルダになったら、最新の1枚から始める
+    CM.emit('change');
+  };
+  CM.forgetCamFolder = async function (camId) {
+    delete CM.camDirs[camId];
+    delete CM.camDirOk[camId];
+    delete CM.tempDirs[camId];
+    await saveCamDirs();
+  };
+  /* 前の版の設定(親フォルダ+フォルダ名)で動いているカメラか */
+  const legacyDir = (cam) => !!(CM.sourceRoot && typeof cam.folder === 'string' && !CM.camDirs[cam.id]);
+  /* このPCで、このカメラの写真のフォルダが決まっているか */
+  CM.camHasFolder = (cam) => !!(cam && (CM.camDirs[cam.id] || legacyDir(cam)));
+  /* 今すぐ読めるか(フォルダが決まっていて、使う許可もある) */
+  CM.camReady = (cam) => !!(cam && (CM.camDirs[cam.id] ? CM.camDirOk[cam.id] : legacyDir(cam) && CM.sourceOk));
+  /* 画面に出すフォルダの名前 */
+  CM.camFolderLabel = function (cam) {
+    if (!cam) return null;
+    if (CM.camDirs[cam.id]) return cam.path || CM.camDirs[cam.id].name;
+    if (legacyDir(cam)) return CM.sourceRoot.name + (cam.folder ? '/' + cam.folder : '');
+    return null;
+  };
+  /* パスのいちばん最後の名前(「D:\写真\camera01\」なら camera01) */
+  CM.pathLeaf = function (path) {
+    const parts = String(path || '').replace(/\\/g, '/').split('/').map((x) => x.trim()).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
+  /* 選んだフォルダの名前が、パスの最後と違うか(違えば選び間違いかもしれない) */
+  CM.leafDiffers = function (path, h) {
+    const leaf = CM.pathLeaf(path);
+    return !!(leaf && h && String(h.name || '').toLowerCase() !== leaf.toLowerCase());
+  };
+  /* このHTMLが置いてあるフォルダの場所(file:// で開いたときだけ分かる。分からなければ null) */
+  CM.htmlFolderPath = function () {
+    try {
+      const loc = root.location;
+      if (!loc || loc.protocol !== 'file:') return null;
+      const parts = decodeURIComponent(loc.pathname).split('/').filter(Boolean);
+      parts.pop(); // HTMLのファイル名
+      if (loc.host) return '\\\\' + loc.host + (parts.length ? '\\' + parts.join('\\') : '');
+      if (parts.length && /^[A-Za-z]:$/.test(parts[0])) return parts[0] + '\\' + parts.slice(1).join('\\');
+      return '/' + parts.join('/');
+    } catch (e) { return null; }
+  };
+  /* 使う許可を求め直す必要があるカメラがあるか */
+  CM.needCamPermission = () => Object.keys(CM.camDirs).some((id) => !CM.camDirOk[id] && CM.camera(id));
+
+  /* 前の版の設定: 「C:\\写真\\camera01」のような書き方や、親フォルダの名前から書いた場所でも開けるように直してからたどる */
+  function folderParts(cam) {
+    return U.normFolder(cam.folder, CM.sourceRoot ? CM.sourceRoot.name : '').split('/').filter(Boolean);
+  }
   async function cameraDir(cam) {
-    if (!CM.sourceRoot || !CM.sourceOk) throw new Error('写真のフォルダが選ばれていません');
-    return ST.walkDir(CM.sourceRoot, (cam.folder || '').split('/'), false);
+    if (CM.tempDirs[cam.id]) return CM.tempDirs[cam.id];
+    const h = CM.camDirs[cam.id];
+    if (h) {
+      if (!CM.camDirOk[cam.id]) throw new Error('フォルダの使用が許可されていません');
+      return h;
+    }
+    if (legacyDir(cam)) {
+      if (!CM.sourceOk) throw new Error('フォルダの使用が許可されていません');
+      return ST.walkDir(CM.sourceRoot, folderParts(cam), false);
+    }
+    throw new Error('このPCでは、このカメラの写真のフォルダがまだ選ばれていません');
   }
 
-  /* フォルダの写真から、カメラの設定どおりに1枚選ぶ */
+  /* フォルダの中の写真の一覧 [{name, handle}]。name はカメラのフォルダからの場所。
+   * フォルダのすぐ下に写真がなければ、中のフォルダ(日付ごとのフォルダなど)を SUB_DEPTH 段まで探す */
+  const SUB_DEPTH = 3;
+  async function imageHandles(dir) {
+    const direct = [];
+    const subs = [];
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind === 'file' && U.isImageName(name)) direct.push({ name: name, handle: h });
+      else if (h.kind === 'directory') subs.push([name, h]);
+    }
+    if (direct.length) return direct;
+    const out = [];
+    const walk = async (d, prefix, depth) => {
+      for await (const [name, h] of d.entries()) {
+        if (h.kind === 'file' && U.isImageName(name)) out.push({ name: prefix + name, handle: h });
+        else if (h.kind === 'directory' && depth < SUB_DEPTH) await walk(h, prefix + name + '/', depth + 1);
+      }
+    };
+    for (const [name, h] of subs) await walk(h, name + '/', 1);
+    return out;
+  }
+  /* 写真の更新日時を読む。数が多いフォルダでも待たされないよう、まとめて読む */
+  async function withFiles(list) {
+    const out = [];
+    for (let i = 0; i < list.length; i += 32) {
+      const part = await Promise.all(list.slice(i, i + 32).map(async (x) => {
+        try { const file = await x.handle.getFile(); return { name: x.name, lastModified: file.lastModified, file: file }; } catch (e) { return null; }
+      }));
+      part.forEach((p) => { if (p) out.push(p); });
+    }
+    return out;
+  }
+
+  /* フォルダの写真から、更新日時がいちばん新しい1枚を選ぶ */
   async function pickFromFolder(cam) {
     const dir = await cameraDir(cam);
-    const list = [];
-    for await (const [name, h] of dir.entries()) {
-      if (h.kind !== 'file' || !U.isImageName(name)) continue;
-      list.push({ name: name, handle: h });
-    }
-    if (cam.pick === 'filename') {
-      const best = U.pickImage(list.map((x) => ({ name: x.name, handle: x.handle })), 'filename', cam.nameFormat);
-      if (!best) return null;
-      const file = await best.file.handle.getFile();
-      return { name: file.name, lastModified: file.lastModified, file: file };
-    }
-    const metas = [];
-    for (const x of list) {
-      const file = await x.handle.getFile();
-      metas.push({ name: x.name, lastModified: file.lastModified, file: file });
-    }
-    const best = U.pickImage(metas, 'latest');
+    const metas = await withFiles(await imageHandles(dir));
+    const best = U.pickImage(metas);
     return best ? best.file : null;
   }
   CM.pickFromFolder = pickFromFolder;
 
-  /* 記録にあるファイル名の写真を元のフォルダから読む。無ければ null */
+  /* 「この設定で1枚読む」の結果。読めないときに、どこが違うのかを言えるように調べる */
+  CM.inspectFolder = async function (cam) {
+    const res = { ok: false, images: 0, others: {}, best: null, folder: null };
+    let d;
+    try { d = await cameraDir(cam); } catch (e) { res.noDir = e.message; return res; }
+    res.folder = d.name;
+    const list = await imageHandles(d);
+    res.images = list.length;
+    if (!list.length) {
+      for await (const [name, h] of d.entries()) {
+        if (h.kind !== 'file') continue;
+        const i = name.lastIndexOf('.');
+        const ext = i < 0 ? '(拡張子なし)' : name.slice(i + 1).toLowerCase();
+        res.others[ext] = (res.others[ext] || 0) + 1;
+      }
+      return res;
+    }
+    const best = U.pickImage(await withFiles(list));
+    res.best = best ? best.file : null;
+    res.ok = !!res.best;
+    return res;
+  };
+
+  /* 記録にあるファイル名(中のフォルダからの場所のこともある)の写真を元のフォルダから読む。無ければ null */
   CM.readSourceFile = async function (cam, name) {
     try {
-      const dir = await cameraDir(cam);
-      const fh = await dir.getFileHandle(name);
+      const parts = String(name).split('/');
+      const base = parts.pop();
+      const dir = await ST.walkDir(await cameraDir(cam), parts, false);
+      const fh = await dir.getFileHandle(base);
       return await fh.getFile();
     } catch (e) {
       return null;
@@ -502,12 +727,8 @@
   /* ---------- 取得とアラート判定 ---------- */
   /* given があるときは、その写真で記録する(閉じていた間の写真をさかのぼって調べるとき)。
    * given = { file: {name, lastModified, file}, at: 写真の時刻, raised: 出たアラートを入れる配列 } */
-  /* 写真の時刻。ブラウザは作成日時を読めないので、更新日時(ファイル名の日時で選ぶカメラはその日時)を使う */
+  /* 写真の時刻。ブラウザは作成日時を読めないので、更新日時を使う */
   function photoTime(cam, f) {
-    if (cam.pick === 'filename') {
-      const t = U.parseFilenameDate(f.name, cam.nameFormat);
-      if (t != null) return t;
-    }
     return f.lastModified;
   }
   CM.photoTime = photoTime;
@@ -630,14 +851,7 @@
   /* フォルダの写真を、古い順に並べて返す。key は並べる基準の時刻 */
   async function listFolder(cam) {
     const dir = await cameraDir(cam);
-    const out = [];
-    for await (const [name, h] of dir.entries()) {
-      if (h.kind !== 'file' || !U.isImageName(name)) continue;
-      const file = await h.getFile();
-      const key = cam.pick === 'filename' ? U.parseFilenameDate(name, cam.nameFormat) : file.lastModified;
-      if (key == null) continue;
-      out.push({ name: name, lastModified: file.lastModified, file: file, key: key });
-    }
+    const out = (await withFiles(await imageHandles(dir))).map((m) => Object.assign(m, { key: m.lastModified }));
     return out.sort((a, b) => a.key - b.key || (a.name < b.name ? -1 : 1));
   }
 
@@ -660,14 +874,14 @@
     const n = CM.settings.numbers;
     const max = Math.max(0, Math.floor(Number(n.catchupMax) || 0));
     const r = CM.runtime(cam.id);
-    if (!max || !cam.enabled || r.busy || r.catching || !CM.backend || !CM.sourceOk) return null;
+    if (!max || !cam.enabled || r.busy || r.catching || !CM.backend || !CM.camReady(cam)) return null;
     r.catching = true;
     try {
       const last = await lastRecorded(cam);
       if (!last) return null; // まだ1枚も記録していないカメラは、今からふつうに始める
       let metas;
       try { metas = await listFolder(cam); } catch (e) { return null; }
-      const lastKey = cam.pick === 'filename' ? U.parseFilenameDate(last.name, cam.nameFormat) : last.lastModified;
+      const lastKey = last.lastModified;
       const keep = n.recordDays > 0 ? CM.now() - n.recordDays * 86400000 : -Infinity;
       let list = metas.filter((m) => (lastKey == null || m.key > lastKey) && m.name !== last.name && m.lastModified >= keep);
       // もう記録した写真は調べ直さない
@@ -844,7 +1058,7 @@
   CM.markSetupDone = () => localStorage.setItem('cm.setupAt', String(CM.now()));
 
   /* 初期化。what.settings / what.records のうち真のものを消す。
-   * 元の写真フォルダには触らない。写真の親フォルダと記録の保存先の場所、このPCの名前はそのまま */
+   * 元の写真フォルダには触らない。カメラの写真のフォルダと記録の保存先の場所、このPCの名前はそのまま */
   CM.resetData = async function (what) {
     const b = CM.backend;
     if (what.records) {
@@ -879,13 +1093,14 @@
       const every = Math.max(10, Number(CM.settings.numbers.sharedReloadSec) || 60) * 1000;
       if (!CM.shared.readAt || now - CM.shared.readAt >= every) await CM.loadShared(false).catch((e) => console.error(e));
     }
-    if (!CM.backend || !CM.sourceOk) return;
+    if (!CM.backend) return;
     // 前の確認からの間。裏のタブやスリープで、5秒ごとのはずが大きく空くことがある
     const gap = CM.lastTickAt ? now - CM.lastTickAt : 0;
     CM.lastTickAt = now;
     const late = [];
     for (const cam of CM.settings.cameras) {
       if (!cam.enabled) continue;
+      if (!CM.camReady(cam)) continue; // このPCでフォルダが決まっていない・許可がないカメラは取らない
       const r = CM.runtime(cam.id);
       if (r.catching) continue;
       if (!r.nextDue) { r.nextDue = U.nextSlot(now, cam.interval); continue; }
@@ -1079,18 +1294,6 @@
   };
 
   /* フォルダの中のサブフォルダ(カメラに割り当てる候補) */
-  CM.listSubfolders = async function (path) {
-    if (!CM.sourceRoot || !CM.sourceOk) return [];
-    try {
-      const d = await ST.walkDir(CM.sourceRoot, (path || '').split('/'), false);
-      const out = [];
-      for await (const [name, h] of d.entries()) if (h.kind === 'directory') out.push(name);
-      return out.sort();
-    } catch (e) {
-      return [];
-    }
-  };
-
   CM.GW = GW;
   CM.GH = GH;
   root.CM = CM;

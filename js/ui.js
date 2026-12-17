@@ -22,6 +22,7 @@
     rot: { deg: 0, rec: null }, // 定期撮影の大きな写真の回転(見ている写真だけ。別の写真に移ると元に戻る)
     liveTimer: null,
     filter: '',
+    setFilter: '',
     closedAreas: new Set(),
     alertFilter: { from: U.ymd(new Date(Date.now() - 6 * 86400000)), to: U.ymd(new Date()), area: '', cam: '', type: '', stage: 'open' },
     alertSel: null,
@@ -68,6 +69,21 @@
     return cam;
   }
 
+  // 設定タブのカメラ一覧(絞り込み欄の文字で、名前と番号を絞る)
+  function camRowsHtml() {
+    const f = ui.setFilter.trim().toLowerCase();
+    const all = sortedCams();
+    const cams = all.filter((c) => !f || (c.name + ' ' + c.no).toLowerCase().indexOf(f) >= 0);
+    if (!cams.length) return '<tr><td colspan="9" class="muted">「' + esc(ui.setFilter.trim()) + '」に合うカメラはありません。</td></tr>';
+    return cams.map((c) => '<tr><td>' + c.no + '</td><td>' + esc(c.name) + '</td><td>' + esc((CM.area(c.areaId) || { name: '-' }).name) + '</td><td>' + (c.path ? esc(c.path) : '<span class="muted">パス未設定</span>') + (CM.camReady(c) ? '' : CM.camHasFolder(c) ? ' <span class="muted">(使う許可が必要)</span>' : ' <span class="muted">(このPCでは未選択)</span>') + '</td><td>' + c.interval + '分</td><td>' +
+          S.ALERT_TYPES.filter((t) => c.alerts[t.id].on).map((t) => t.name).join('、') + '</td><td>' + esc(notifyLabel(c)) + '</td><td>' + (c.enabled ? '取得中' : '一時停止') + '</td><td><button data-editcam="' + c.id + '">編集</button></td></tr>').join('');
+  }
+  document.addEventListener('input', (e) => {
+    if (!e.target || e.target.id !== 'setCamFilter') return;
+    ui.setFilter = e.target.value;
+    const tb = $('#setCamRows');
+    if (tb) tb.innerHTML = camRowsHtml();
+  });
   function sortedCams() {
     return CM.settings.cameras.slice().sort((a, b) => a.no - b.no);
   }
@@ -136,7 +152,7 @@
     back.addEventListener('mousedown', (e) => { if (e.target === back) closeModal(); });
     return $('.modal', root2);
   }
-  function closeModal() { $('#modalRoot').innerHTML = ''; }
+  function closeModal() { $('#modalRoot').innerHTML = ''; if (CM.tempDirs) CM.tempDirs = {}; } // カメラの設定画面で選んだが保存しなかったフォルダは捨てる
 
   /* 確かめる小さな画面。ブラウザの confirm / alert の代わり */
   function ask(message, okLabel, opts) {
@@ -359,12 +375,16 @@
     } else if (!ST.supported) {
       out.push('<div class="banner error">このブラウザではフォルダを読めません。Google Chrome か Microsoft Edge で開いてください。<a class="btn" href="?demo">デモで試す</a></div>');
     } else {
-      if (CM.needRecordPermission || CM.needSourcePermission || CM.needSharedPermission) {
+      if (CM.needRecordPermission || CM.needSourcePermission || CM.needSharedPermission || CM.needCamPermission()) {
         out.push('<div class="banner">ブラウザを開き直したので、フォルダの使用をもう一度許可してください。許可するまで写真の取得は止まっています。<button class="primary" data-act="reconnect">許可する</button></div>');
-      } else if (!CM.sourceRoot) {
-        out.push('<div class="banner">まず、このPCの初期設定をしてください。写真の親フォルダや記録の保存先などを、まとめて決めます。<button class="primary" data-act="setup">初期設定を始める</button><button data-act="source">' + ICON.folder + ' 親フォルダだけ選ぶ</button><a class="btn" href="?demo">先にデモで試す</a></div>');
+      } else if (!CM.setupDoneAt() && !CM.settings.cameras.length) {
+        out.push('<div class="banner">まず、このPCの初期設定をしてください。PCの名前や記録の保存先などを、まとめて決めます。<button class="primary" data-act="setup">初期設定を始める</button><a class="btn" href="?demo">先にデモで試す</a></div>');
       } else if (!CM.setupDoneAt()) {
         out.push('<div class="banner">このPCの初期設定が終わっていません。PCごとに必要な準備(フォルダ作りや指定など)をまとめて行えます。<button class="primary" data-act="setup">初期設定を開く</button></div>');
+      }
+      const noDir = CM.settings.cameras.filter((c) => !CM.camHasFolder(c));
+      if (noDir.length && CM.backend) {
+        out.push('<div class="banner notice lag" data-notice="camdir"><span class="grow">このPCでは、写真のフォルダをまだ選んでいないカメラがあります(' + noDir.slice(0, 5).map((c) => esc(c.no + ' ' + c.name + (c.path ? ' ' + c.path : ''))).join('、') + (noDir.length > 5 ? ' ほか' + (noDir.length - 5) + '台' : '') + ')。設定のパスのフォルダをこのPCで一度選ぶまで、そのカメラは取得しません。</span><button class="primary" data-act="setup">フォルダを選ぶ</button></div>');
       }
       if (tickerCount() > 0 && CM.alerts.length) out.push('<div class="banner ticker-b">' + tickerHtml() + '</div>');
     }
@@ -396,15 +416,22 @@
     }
     if (CM.sharedRoot && !CM.needSharedPermission) {
       const sh = CM.shared;
+      if (sh.writeError) {
+        out.push('<div class="banner notice lag" data-notice="shared-write"><span class="grow"><b>設定ファイルに書けませんでした。</b>' + esc(sh.writeError) + ' このPCで変えた設定は、まだこのPCだけにあります。</span>' +
+          '<button class="primary" data-act="shared-retry">許可して書き直す</button><button data-act="shared-export">設定を書き出す</button></div>');
+      } else if (sh.conflict) {
+        out.push('<div class="banner notice lag" data-notice="shared-conflict"><span class="grow"><b>設定ファイルは、ほかのPCで先に書き換えられていました。</b>消してしまわないように、このPCの変更はまだ設定ファイルに書いていません。</span>' +
+          '<button data-act="shared-revert">設定ファイルに合わせる</button><button data-act="shared-write">このPCの設定で上書きする</button></div>');
+      }
       if (sh.status === 'missing') {
-        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">共有フォルダ「' + esc(CM.sharedRoot.name) + '」に設定ファイル(' + CM.SHARED_FILE + ')がありません。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">ツールのフォルダ「' + esc(CM.sharedRoot.name) + '」に設定ファイル(' + CM.SHARED_FILE + ')がありません。このPCの設定で動いています。</span><button class="primary" data-act="shared-create">このPCの設定で作る</button><button data-act="shared-reload">読み直す</button></div>');
       } else if (sh.status === 'error') {
-        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">共有の設定ファイルを読めませんでした(' + esc(sh.error || '') + ')。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
-      } else if (CM.sharedDiffers()) {
+        out.push('<div class="banner notice lag" data-notice="shared"><span class="grow">設定ファイルを読めませんでした(' + esc(sh.error || '') + ')。このPCの設定で動いています。</span><button data-act="shared-reload">読み直す</button></div>');
+      } else if (CM.sharedDiffers() && !sh.writeError && !sh.conflict) {
         const key = JSON.stringify(CM.settings).length + ':' + (sh.fileTime || 0);
         if (ui.diffHidden !== key) {
-          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>このPCの設定は、共有の設定と違います。</b>このPCだけの変更です。全員に反映するには、設定を書き出して、共有フォルダの ' + CM.SHARED_FILE + ' と差し替えてください。共有のファイルが差し替わると、このPCの設定もそれに合わせます。</span>' +
-            '<button class="primary" data-act="shared-export">設定を書き出す</button><button data-act="shared-revert">共有の設定に戻す</button><button data-act="shared-hide" data-key="' + esc(key) + '">閉じる</button></div>');
+          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>このPCの設定は、設定ファイルと違います。</b>このPCだけの変更です。全員に反映するには、設定ファイルに書き込んでください(書き込めないときは、設定を書き出してツールのフォルダの ' + CM.SHARED_FILE + ' と差し替えます)。設定ファイルが変わると、ほかのPCの設定もそれに合わせます。</span>' +
+            '<button class="primary" data-act="shared-write">設定ファイルに書き込む</button><button data-act="shared-export">設定を書き出す</button><button data-act="shared-revert">設定ファイルの内容に戻す</button><button data-act="shared-hide" data-key="' + esc(key) + '">閉じる</button></div>');
         }
       }
     }
@@ -585,7 +612,7 @@
       '<tr><th>保存先</th><td title="' + esc(CM.backend ? CM.backend.label : '') + '">' + esc(CM.backend ? CM.backend.label : '未接続') + '</td></tr>';
     view.innerHTML =
       '<div class="shoot">' +
-      '<div class="band shoot-head" data-cam="' + cam.id + '" title="右クリックで編集・今すぐ取得・一時停止"><span class="cam-ico">' + ICON.video + '</span><span class="cam-title" title="フォルダ: ' + esc(cam.folder || '(親フォルダそのもの)') + '">' + cam.no + ' ' + esc(cam.name) + '</span>' +
+      '<div class="band shoot-head" data-cam="' + cam.id + '" title="右クリックで編集・今すぐ取得・一時停止"><span class="cam-ico">' + ICON.video + '</span><span class="cam-title" title="フォルダ: ' + esc(CM.camFolderLabel(cam) || 'このPCでは未選択') + '">' + cam.no + ' ' + esc(cam.name) + '</span>' +
       '<span class="grow"></span>' + chip(st) +
       '<span class="hd-meta">定期撮影:' + cam.interval + '分間隔</span>' +
       '<span class="hd-meta">最終撮影:' + (lastAt ? ymdHm(lastAt) : '-') + '</span></div>' +
@@ -594,7 +621,7 @@
       (rec ? '<span class="stamp" data-recinfo="' + rec.id + '" title="クリックでこの写真の詳しい結果(監視範囲・前回との差)を開く  ' + esc(rec.file || '') + '">' + ymdHm(rec.taken) + '</span>' : '') +
       // 写真にマウスを乗せたときだけ出す操作(ふだんは写真どおりの見た目)
       '<div class="hov-acts">' +
-      '<button class="small" id="captureNow"' + (CM.sourceOk ? '' : ' disabled title="先に親フォルダを選んでください"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
+      '<button class="small" id="captureNow"' + (CM.camReady(cam) ? '' : ' disabled title="このPCで、このカメラの写真のフォルダを選んでください(編集から)"') + '>' + ICON.refresh + ' 今すぐ取得</button>' +
       '<button class="small" id="togglePause">' + (cam.enabled ? ICON.pause + ' 一時停止' : ICON.play + ' 再開') + '</button>' +
       '<button class="small" id="editCam">編集</button></div>' +
       '<button class="icon nav l" data-step="-1" title="1つ新しい写真(←キー)"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON.left + '</button>' +
@@ -721,13 +748,11 @@
   }
 
   function firstSteps() {
-    const srcDone = !!CM.sourceRoot;
     return '<div class="panel" style="max-width:720px;margin:30px auto">' +
       '<h3 style="font-size:16px;color:var(--text)">はじめに設定します</h3>' +
       '<ol style="line-height:2.2;padding-left:20px">' +
-      '<li>' + (CM.setupDoneAt() ? '✓ ' : '') + 'このPCの<b>初期設定</b>をする(PCの名前、写真の親フォルダ、記録の保存先とフォルダ作りなど) <button' + (CM.setupDoneAt() ? '' : ' class="primary"') + ' data-act="setup">初期設定を' + (CM.setupDoneAt() ? '開く' : '始める') + '</button></li>' +
-      '<li>' + (srcDone ? '✓ ' : '') + 'カメラの写真が入っている<b>親フォルダ</b>を選ぶ ' + (srcDone ? '<span class="muted">(選択済み: ' + esc(CM.sourceRoot.name) + ')</span>' : '<button class="primary" data-act="source">' + ICON.folder + ' 親フォルダを選ぶ</button>') + '</li>' +
-      '<li><b>「＋ カメラを追加」</b>(設定タブにもあります)で、カメラごとにその中のフォルダを割り当てる <button data-act="addcam"' + (srcDone ? '' : ' disabled') + '>＋ カメラを追加</button></li>' +
+      '<li>' + (CM.setupDoneAt() ? '✓ ' : '') + 'このPCの<b>初期設定</b>をする(PCの名前、記録の保存先とフォルダ作りなど) <button' + (CM.setupDoneAt() ? '' : ' class="primary"') + ' data-act="setup">初期設定を' + (CM.setupDoneAt() ? '開く' : '始める') + '</button></li>' +
+      '<li><b>「＋ カメラを追加」</b>(設定タブにもあります)で、カメラごとに写真が入っているフォルダを選ぶ。フォルダ名もファイル名も何でも構いません。中のいちばん新しい写真を使います <button class="primary" data-act="addcam">＋ カメラを追加</button></li>' +
       '</ol>' +
       '<p class="muted">写真は元のフォルダを読むだけで、コピーも削除もしません。記録はこのパソコンの中(ブラウザの中か、設定で選んだフォルダ)に残ります。</p>' +
       '<p class="muted">このページを閉じている間は取得しません。監視する間は開いたままにしてください。</p>' +
@@ -969,13 +994,12 @@
       '<div class="settings">' +
       // 全般
       '<div class="panel"><h3>全般</h3><div class="form">' +
-      '<label>このPCの初期設定</label><div class="row"><span class="muted">' + (CM.setupDoneAt() ? U.fmtDateTime(CM.setupDoneAt()) + ' に済み' : 'まだです') + '</span><button data-act="setup">初期設定を開く</button><span class="muted">PCの名前、写真の親フォルダ、記録の保存先とフォルダ作り、通知の許可を、まとめて確かめます</span></div>' +
+      '<label>このPCの初期設定</label><div class="row"><span class="muted">' + (CM.setupDoneAt() ? U.fmtDateTime(CM.setupDoneAt()) + ' に済み' : 'まだです') + '</span><button data-act="setup">初期設定を開く</button><span class="muted">PCの名前、カメラの写真のフォルダ、記録の保存先とフォルダ作り、通知の許可を、まとめて確かめます</span></div>' +
       '<label>アプリ名</label><input type="text" data-f="appName" value="' + esc(d.appName) + '">' +
-      '<label>写真の親フォルダ</label><div class="row"><span>' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '</span><button data-act="source">' + ICON.folder + ' 選び直す</button></div>' +
       '<label>記録の保存先</label><div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span>' +
       '<button data-act="store-browser"' + (CM.backendKind === 'browser' ? ' disabled' : '') + '>ブラウザの中にする</button>' +
       '<button data-act="store-folder">フォルダを選ぶ</button></div>' +
-      '<div class="full muted">記録は操作しているパソコンの中にだけ書きます。共有フォルダは選ばないでください。保存先を変えると、今の記録を新しい保存先へ写します。</div>' +
+      '<div class="full muted">記録は操作しているパソコンの中にだけ書きます。ツールのフォルダや社内の共有フォルダは選ばないでください。保存先を変えると、今の記録を新しい保存先へ写します。</div>' +
       '<label>このPCの名前</label><div class="row"><input type="text" id="pcNameSet" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:220px"><button data-act="pc-save">このPCに覚えさせる</button></div>' +
       '<div class="full muted">対応の記録に、名前といっしょに付きます。ブラウザはパソコンの名前を読み取れないので、PCごとに一度だけ入れてもらい、このPCのブラウザが覚えます。名前は対応を記録するたびに入れます。どちらも自己申告なので、なりすましは防げません。</div>' +
       '</div></div>' +
@@ -986,9 +1010,9 @@
       '<button data-act="area-add">＋ エリアを追加</button></div>' +
       // カメラ
       '<div class="panel wide"><h3>カメラ<span class="grow"></span><button data-act="addcam">＋ カメラを追加</button></h3>' +
-      (CM.settings.cameras.length ? '<table class="list"><thead><tr><th>番号</th><th>名前</th><th>エリア</th><th>フォルダ</th><th>間隔</th><th>画像の選び方</th><th>アラート</th><th>知らせ方</th><th>状態</th><th></th></tr></thead><tbody>' +
-        sortedCams().map((c) => '<tr><td>' + c.no + '</td><td>' + esc(c.name) + '</td><td>' + esc((CM.area(c.areaId) || { name: '-' }).name) + '</td><td>' + esc(c.folder || '(親フォルダ)') + '</td><td>' + c.interval + '分</td><td>' + (c.pick === 'filename' ? 'ファイル名の日時' : '最新') + '</td><td>' +
-          S.ALERT_TYPES.filter((t) => c.alerts[t.id].on).map((t) => t.name).join('、') + '</td><td>' + esc(notifyLabel(c)) + '</td><td>' + (c.enabled ? '取得中' : '一時停止') + '</td><td><button data-editcam="' + c.id + '">編集</button></td></tr>').join('') + '</tbody></table>'
+      (CM.settings.cameras.length ? '<div class="row" style="margin-bottom:6px"><input type="search" id="setCamFilter" value="' + esc(ui.setFilter) + '" placeholder="名前・番号で絞り込み" style="width:240px"></div>' : '') +
+      (CM.settings.cameras.length ? '<table class="list"><thead><tr><th>番号</th><th>名前</th><th>エリア</th><th>フォルダ</th><th>間隔</th><th>アラート</th><th>知らせ方</th><th>状態</th><th></th></tr></thead><tbody id="setCamRows">' +
+        camRowsHtml() + '</tbody></table>'
         : '<div class="muted">カメラはまだありません。</div>') +
       '<div class="muted" style="margin-top:6px">カメラの追加・編集・削除はすぐに保存されます。</div></div>' +
       // 知らせ方
@@ -1030,7 +1054,7 @@
       numRow('toastSeconds', '画面の知らせを消すまでの秒数', '秒', 1, 600) +
       numRow('catchupMax', 'さかのぼって調べる最大枚数(開き直したとき)', '枚(カメラごと、0は調べない)', 0, 100000) +
       numRow('lateSec', '「確認が遅れました」と出すまでの遅れ', '秒', 10, 86400) +
-      numRow('sharedReloadSec', '共有の設定ファイルを読み直す間隔', '秒', 10, 86400) +
+      numRow('sharedReloadSec', '設定ファイルを読み直す間隔', '秒', 10, 86400) +
       '</div></div>' +
       // 書き出し
       sharedPanel() +
@@ -1039,7 +1063,7 @@
       '<label><input type="checkbox" id="rsSettings"> 設定(カメラ・エリア・アラートの段階など)</label>' +
       '<label><input type="checkbox" id="rsRecords" checked> 撮影記録とアラート</label>' +
       '<span class="grow"></span><button class="danger" data-act="reset-data">選んだものを初期化する</button></div>' +
-      '<div class="muted" style="margin-top:6px">選んだものを消して最初の状態に戻します。押すと確認が出ます。元の写真フォルダの写真、写真の親フォルダと記録の保存先の場所、このPCの名前はそのままです。</div></div>' +
+      '<div class="muted" style="margin-top:6px">選んだものを消して最初の状態に戻します。押すと確認が出ます。元の写真フォルダの写真、カメラの写真のフォルダと記録の保存先の場所、このPCの名前はそのままです。</div></div>' +
       '</div>' +
       '<div class="save-bar"><button class="primary" id="saveSettings">保存</button><button id="resetSettings">変更を取り消す</button><span class="muted" id="dirtyNote">' + (ui.draftDirty ? '保存していない変更があります' : '') + '</span></div>';
   }
@@ -1078,7 +1102,10 @@
     const isNew = !camId;
     const cam = isNew ? S.newCamera(CM.settings) : JSON.parse(JSON.stringify(CM.camera(camId)));
     if (isNew) cam.alerts.change.on = true;
-    const subs = await CM.listSubfolders('');
+    const demo = !!(root.CMDemo && root.CMDemo.active);
+    const demoDirs = [];
+    if (demo) for await (const [name, h] of root.CMDemo.sourceRoot.entries()) if (h.kind === 'directory') demoDirs.push(name);
+    delete CM.tempDirs[cam.id];
     const a = cam.alerts;
     const HELP = {
       fail: 'フォルダが開けない、または新しい写真が来ていないとき',
@@ -1096,11 +1123,12 @@
       '<label>番号</label><input type="number" id="cNo" value="' + cam.no + '" min="1" max="9999">' +
       '<label>名前</label><input type="text" id="cName" value="' + esc(cam.name) + '">' +
       '<label>エリア</label><select id="cArea">' + CM.settings.areas.map((x) => '<option value="' + x.id + '"' + sel(cam.areaId, x.id) + '>' + esc(x.name) + '</option>').join('') + '</select>' +
-      '<label>写真を取得するフォルダ</label><div class="row"><input type="text" id="cFolder" list="subList" value="' + esc(cam.folder) + '" placeholder="親フォルダの中のフォルダ名(空なら親フォルダそのもの)" class="grow">' +
-      '<datalist id="subList">' + subs.map((s) => '<option value="' + esc(s) + '">').join('') + '</datalist><button id="cTest">この設定で1枚読む</button></div>' +
-      '<div class="full muted" id="cTestOut">親フォルダ「' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '」の中のフォルダを選びます。深い場所は「A/B」のように書きます。' + (subs.length ? '' : (CM.sourceRoot ? '(中にフォルダがありません)' : '')) + '</div>' +
-      '<label>画像の選び方</label><select id="cPick"><option value="latest"' + sel(cam.pick, 'latest') + '>最新(更新日時がいちばん新しい写真)</option><option value="filename"' + sel(cam.pick, 'filename') + '>ファイル名の日時がいちばん新しい写真</option></select>' +
-      '<label>ファイル名の日時の形式</label><div><input type="text" id="cFmt" value="' + esc(cam.nameFormat) + '" style="width:220px"> <span class="muted">YYYY 年、MM 月、DD 日、HH 時、mm 分、ss 秒</span></div>' +
+      '<label>写真のフォルダ</label><input type="text" id="cPath" value="' + esc(cam.path || '') + '" placeholder="例: \\\\server\\camera\\camera01 または D:\\写真\\camera01" spellcheck="false">' +
+      '<label>このPCで</label><div class="row"><span id="cDirName">' + esc(CM.camHasFolder(cam) ? '選んであります(' + (CM.camDirs[cam.id] ? CM.camDirs[cam.id].name : CM.camFolderLabel(cam)) + ')' : 'まだ選んでいません') + '</span>' +
+      (demo ? '<select id="cDemoDir" aria-label="デモのフォルダ"><option value="">デモのフォルダを選ぶ</option>' + demoDirs.map((d) => '<option value="' + esc(d) + '"' + (cam.folder === d ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select>'
+        : '<button class="primary" id="cPickDir">' + ICON.folder + ' ' + (CM.camHasFolder(cam) ? 'フォルダを選び直す' : 'このフォルダを選ぶ') + '</button>') +
+      '<button id="cTest">この設定で1枚読む</button></div>' +
+      '<div class="full muted" id="cTestOut">写真が入っているフォルダの絶対パスを入れます(全員で同じ設定になります)。ブラウザはパスからフォルダを開けないので、各PCで一度だけ「このフォルダを選ぶ」でそのフォルダを選びます。選んだフォルダはそのPCが覚えます。ファイル名の決まりはなく、更新日時がいちばん新しい写真(jpg・png・bmp など)を使います。すぐ下に写真がなければ、中のフォルダ(日付ごとのフォルダなど)まで探します。</div>' +
       '<label>取得の間隔</label><div><input type="number" id="cInt" value="' + cam.interval + '" min="1" max="1440"> <span class="muted">分ごと(0時からの区切りで取得)</span></div>' +
       '<label>取得</label><label><input type="checkbox" id="cEnabled"' + (cam.enabled ? ' checked' : '') + '> 取得する(外すと一時停止)</label>' +
       '<div class="full"><h3 style="margin:12px 0 6px">アラート</h3></div>' +
@@ -1123,10 +1151,8 @@
     const collect = () => {
       cam.no = parseInt($('#cNo', m).value, 10) || cam.no;
       cam.name = $('#cName', m).value.trim() || ('カメラ' + cam.no);
+      cam.path = $('#cPath', m).value.trim();
       cam.areaId = $('#cArea', m).value;
-      cam.folder = $('#cFolder', m).value.trim().replace(/^\/+|\/+$/g, '');
-      cam.pick = $('#cPick', m).value;
-      cam.nameFormat = $('#cFmt', m).value.trim() || 'YYYYMMDD_HHmmss';
       cam.interval = U.clampNum($('#cInt', m).value, 1, 1440, cam.interval);
       cam.enabled = $('#cEnabled', m).checked;
       $$('[data-al]', m).forEach((el) => { cam.alerts[el.dataset.al].on = el.checked; });
@@ -1206,25 +1232,51 @@
       ]);
     });
 
-    $('#cCancel', m).onclick = closeModal;
+    $('#cCancel', m).onclick = () => { delete CM.tempDirs[cam.id]; closeModal(); };
+    /* フォルダを選んだら、その場で1枚読んで見せる(保存するまでは、このカメラには決めない) */
+    const onDir = async (h, quiet) => {
+      const path = $('#cPath', m).value.trim();
+      if (!quiet && CM.leafDiffers(path, h) && !(await ask('選んだフォルダ「' + h.name + '」は、写真のフォルダのパスの最後「' + CM.pathLeaf(path) + '」と名前が違います。選び間違いかもしれません。このフォルダを使いますか。', '使う'))) return;
+      CM.tempDirs[cam.id] = h;
+      $('#cDirName', m).textContent = '選びました(' + h.name + ')' + (CM.leafDiffers(path, h) ? ' ※パスの最後と名前が違います' : '');
+      const out = $('#cTestOut', m);
+      out.textContent = '読み込み中…';
+      out.textContent = folderTestText(await CM.inspectFolder(cam));
+      ledFile = null;
+      if (await loadPhoto()) await showLeds();
+    };
+    if ($('#cPickDir', m)) $('#cPickDir', m).onclick = async () => {
+      try { await onDir(await CM.pickCamFolder()); } catch (e) { if (!(e && e.name === 'AbortError')) tell('フォルダを選べませんでした: ' + ((e && e.message) || e)); }
+    };
+    if ($('#cDemoDir', m)) $('#cDemoDir', m).onchange = async (e) => {
+      if (!e.target.value) return;
+      cam.folder = e.target.value; // デモは作り物のフォルダの名前で持つ
+      $('#cPath', m).value = 'D:\\カメラ写真\\' + e.target.value;
+      await onDir(await root.CMDemo.sourceRoot.getDirectoryHandle(e.target.value), true);
+      delete CM.tempDirs[cam.id];
+    };
     $('#cNotify', m).onchange = (e) => { $('#cNotifyWays', m).style.display = e.target.value === 'custom' ? '' : 'none'; };
     $('#cTest', m).onclick = async () => {
       const out = $('#cTestOut', m);
       out.textContent = '読み込み中…';
       try {
-        const f = await CM.pickFromFolder(collect());
-        out.textContent = f ? '読めました: ' + f.name + '(' + U.fmtDateTime(f.lastModified) + ')' : 'フォルダは開けましたが、条件に合う写真がありません。画像の選び方や日時の形式を見直してください。';
+        out.textContent = folderTestText(await CM.inspectFolder(collect()));
       } catch (e) {
-        out.textContent = 'フォルダが開けません。フォルダ名を見直してください。';
+        out.textContent = 'フォルダが開けません(' + (e && e.message ? e.message : e) + ')。';
       }
     };
     $('#cSave', m).onclick = async () => {
       collect();
+      if (!demo && !cam.path) { tell('写真のフォルダの絶対パスを入れてください(例: D:\\写真\\camera01)。'); return; }
+      if (!/^([A-Za-z]:[\\/]|\\\\|\/)/.test(cam.path) && !demo) { tell('写真のフォルダは「D:\\写真\\camera01」や「\\\\サーバー名\\共有名\\camera01」のような絶対パスで入れてください。'); return; }
+      if (!demo && !CM.tempDirs[cam.id] && !CM.camHasFolder(cam)) { tell('このPCで「このフォルダを選ぶ」を押して、そのパスのフォルダを選んでください。'); return; }
+      const pickedDir = CM.tempDirs[cam.id];
       if (CM.settings.cameras.some((c) => c.no === cam.no && c.id !== cam.id)) { tell('番号 ' + cam.no + ' はほかのカメラが使っています。別の番号にしてください。'); return; }
       const next = JSON.parse(JSON.stringify(CM.settings));
       const i = next.cameras.findIndex((c) => c.id === cam.id);
       if (i >= 0) next.cameras[i] = cam; else next.cameras.push(cam);
       await CM.applySettings(next);
+      if (pickedDir) await CM.setCamFolder(cam.id, pickedDir);
       if (ui.draft) ui.draft.cameras = JSON.parse(JSON.stringify(CM.settings.cameras));
       closeModal();
       if (isNew) { selectCam(cam.id); toast('「' + cam.name + '」を追加しました。', 'info', { seconds: 4 }); }
@@ -1239,7 +1291,7 @@
     const loadPhoto = async () => {
       let got = await CM.shownPhoto(collect(), shownRecord(cam.id));
       if (!m.isConnected) return null;
-      if (!got) { $('#cPhotoInfo', m).textContent = '写真を読めませんでした。フォルダ名を確かめてください。'; return null; }
+      if (!got) { $('#cPhotoInfo', m).textContent = CM.camHasFolder(cam) || CM.tempDirs[cam.id] ? '写真を読めませんでした。「この設定で1枚読む」で理由を確かめられます。' : '写真のフォルダを選ぶと、ここに写真が出ます。'; return null; }
       ledFile = got.blob;
       if (ledUrl) URL.revokeObjectURL(ledUrl);
       ledUrl = URL.createObjectURL(got.blob);
@@ -1250,7 +1302,7 @@
     const showLeds = async () => { await remeasure(); renderLedTable(); renderLedPrev(); };
     (async () => { if (await loadPhoto()) await showLeds(); })();
     $('#cLedEdit', m).onclick = async () => {
-      if (!ledFile && !(await loadPhoto())) { tell('写真を読めませんでした。フォルダ名を確かめてください。'); return; }
+      if (!ledFile && !(await loadPhoto())) { tell('写真を読めませんでした。先に写真のフォルダを選んでください。'); return; }
       const res = await frameEditor({ kind: 'led', title: '監視範囲の確認(' + cam.name + ')', url: ledUrl, name: ledName, frames: leds, makeNew: (list, r) => S.newLed(list, r) });
       if (res) leds = res;
       await showLeds();
@@ -1805,6 +1857,19 @@
     });
   }
 
+  /* 「この設定で1枚読む」の結果を言葉にする */
+  function folderTestText(r) {
+    if (r.noDir) return r.noDir + '。';
+    if (!r.images) {
+      const others = Object.keys(r.others).map((k) => k + ' が' + r.others[k] + '個').join('、');
+      return '「' + r.folder + '」は開けましたが、写真(jpg・jpeg・png・bmp・gif・webp)がありません。' +
+        (others ? '中にあるのは ' + others + ' です。' : 'フォルダは空です。') +
+        (r.others.tif || r.others.tiff ? 'tif の写真はブラウザで表示できないため使えません。カメラの保存形式を jpg か png にしてください。' : '');
+    }
+    if (!r.best) return '写真は ' + r.images + '枚ありますが、どれも読めませんでした。使う許可を確かめてください。';
+    return '読めました: ' + r.best.name + '(' + U.fmtDateTime(r.best.lastModified) + '、写真は ' + r.images + '枚)';
+  }
+
   /* ---------- このPCの初期設定 ----------
    * PCごとに必要な準備をまとめて行う画面。何度開いてもよい */
   async function setupModal() {
@@ -1822,14 +1887,20 @@
       const hasN = typeof Notification !== 'undefined';
       const perm = hasN ? Notification.permission : 'none';
       const kind = CM.backend ? CM.backend.kind : null;
+      const cams = CM.settings.cameras.slice().sort((x, y) => x.no - y.no);
       const rows = [
-        row(CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : 'opt', '共有の設定', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '使わない') + '</span><button data-su="shared">' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : '共有フォルダを選ぶ') + '</button></div>' +
-          '<div class="muted">' + (CM.sharedRoot && CM.shared.status === 'missing' ? '<b>この中に ' + CM.SHARED_FILE + ' がありません。</b>' : '') + 'ツールのHTMLと同じ共有フォルダを選ぶと、そこにある設定(' + CM.SHARED_FILE + ')を起動のたびに読み、カメラなどの設定を全員でそろえます。読むだけで、書き込みません。使わないときは選ばなくて構いません。</div>'),
+        row(demo ? true : CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : false, '設定ファイルの置き場所', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : 'まだ選んでいません') + '</span><button data-su="shared"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button></div>' +
+          (CM.htmlFolderPath() ? '<div>このHTMLの場所: <b>' + esc(CM.htmlFolderPath()) + '</b></div>' : '') +
+          (CM.sharedRoot && CM.shared.status === 'missing' ? '<div class="row" style="margin-top:6px"><b>この中に ' + CM.SHARED_FILE + ' がありません。</b><button class="primary" data-su="shared-create">このPCの設定で作る</button></div>' : '') +
+          '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の置き場所を開けないので、各PCで一度だけこのHTMLがあるフォルダを選んでください(書き込みの許可を聞かれます)。ファイルがなければ、このPCの今の設定で作ります。</div>'),
         row(!!CM.pc, 'このPCの名前', '<div class="row"><input type="text" id="suPc" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:200px"><button data-su="pc">このPCに覚えさせる</button></div><div class="muted">対応の記録に名前といっしょに付きます。</div>'),
-        row(!!CM.sourceRoot, '写真の親フォルダ', demo ? '<span class="muted">デモでは作り物のフォルダを使います。</span>'
-          : '<div class="row"><span>' + esc(CM.sourceRoot ? CM.sourceRoot.name : '未選択') + '</span><button data-su="source">' + ICON.folder + ' ' + (CM.sourceRoot ? '選び直す' : '選ぶ') + '</button></div><div class="muted">カメラの写真が入っている親フォルダです。読むだけで、書き込みません。</div>'),
+        row(cams.length ? cams.every((c) => CM.camReady(c)) : 'opt', 'カメラの写真のフォルダ', !cams.length
+          ? '<span class="muted">カメラを追加するときに、写真のフォルダの絶対パスを入れて、そのフォルダを選びます。</span>'
+          : '<table class="su-cams">' + cams.map((c) => '<tr><td>' + esc(c.no + ' ' + c.name) + '</td><td>' + (c.path ? esc(c.path) : '<span class="muted">パス未設定(カメラの編集で入れます)</span>') + '<br><span class="muted">' + (CM.camReady(c) ? 'このPCで選んであります' : CM.camHasFolder(c) ? '使う許可が必要です' : 'このPCでは未選択') + '</span></td><td>' +
+            (demo ? '' : '<button data-su="camdir" data-cam="' + c.id + '">' + ICON.folder + ' ' + (CM.camHasFolder(c) ? '選び直す' : '選ぶ') + '</button>') + '</td></tr>').join('') + '</table>' +
+            '<div class="muted">設定にあるパスのフォルダを、このPCで一度だけ選びます。選んだフォルダはこのPCが覚えます。</div>'),
         row(!!CM.backend, '記録の保存先', demo ? '<span class="muted">デモではページの中に置き、閉じると消えます。</span>'
-          : '<div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span><button data-su="store-folder">' + ICON.folder + ' このPCのフォルダを選ぶ</button><button data-su="store-browser"' + (kind === 'browser' ? ' disabled' : '') + '>ブラウザの中にする</button></div><div class="muted">記録とアラートを置きます。このPCの中のフォルダを選んでください(共有フォルダは選ばないでください)。</div>'),
+          : '<div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span><button data-su="store-folder">' + ICON.folder + ' このPCのフォルダを選ぶ</button><button data-su="store-browser"' + (kind === 'browser' ? ' disabled' : '') + '>ブラウザの中にする</button></div><div class="muted">記録とアラートを置きます。このPCの中のフォルダを選んでください(ツールのフォルダは選ばないでください)。</div>'),
         row(kind !== 'folder' || !!made, '記録用のフォルダ', kind === 'folder'
           ? (made ? '<span>保存先の中に ' + made.map(esc).join('・') + ' のフォルダを作ってあります。</span>' : '<div class="row"><span class="muted">まだ作れていません。</span><button data-su="mkdir">フォルダを作る</button></div>')
           : '<span class="muted">' + (demo ? 'デモでは作りません。' : 'ブラウザの中に置くので、作るフォルダはありません。') + '</span>'),
@@ -1850,11 +1921,20 @@
           CM.setPc(v);
           toast('このPCの名前を「' + v + '」にしました', 'info');
         }
-        if (k === 'source') await CM.chooseSourceFolder();
-        if (k === 'shared') { await CM.chooseSharedFolder(demo ? root.CMDemo.sharedRoot : null); ui.draft = null; }
+        if (k === 'camdir') {
+          const h = await CM.pickCamFolder();
+          const c = CM.camera(b.dataset.cam);
+          if (c) {
+            if (CM.leafDiffers(c.path, h) && !(await ask('選んだフォルダ「' + h.name + '」は、「' + c.name + '」のパス「' + c.path + '」の最後と名前が違います。選び間違いかもしれません。このフォルダを使いますか。', '使う'))) return;
+            await CM.setCamFolder(c.id, h);
+            toast('「' + c.name + '」のフォルダを選びました(' + h.name + ')', 'info');
+          }
+        }
+        if (k === 'shared') { const res = await pickToolFolder(); if (res !== false) { ui.draft = null; sharedChosenToast(res); } }
         if (k === 'store-folder') { await CM.setStorage('folder'); ui.draft = null; }
         if (k === 'store-browser') { await CM.setStorage('browser'); ui.draft = null; }
         if (k === 'mkdir') await CM.prepareStore();
+        if (k === 'shared-create') await createShared();
         if (k === 'notify') await Notification.requestPermission();
       } catch (err) {
         if (!(err && err.name === 'AbortError')) toast('うまくいきませんでした: ' + err.message, 'fail', { seconds: 6 });
@@ -1871,6 +1951,7 @@
     const next = JSON.parse(JSON.stringify(CM.settings));
     next.cameras = next.cameras.filter((c) => c.id !== id);
     await CM.applySettings(next);
+    await CM.forgetCamFolder(id);
     if (ui.draft) ui.draft.cameras = JSON.parse(JSON.stringify(CM.settings.cameras));
     if (ui.camId === id) ui.camId = null;
     render();
@@ -1888,7 +1969,7 @@
 
   async function captureNow(id) {
     const cam = CM.camera(id);
-    if (!CM.sourceOk) { toast('先に写真の親フォルダを選んでください', 'fail'); return; }
+    if (!CM.camReady(cam)) { toast('このPCで、このカメラの写真のフォルダを選んでください(編集から選べます)', 'fail', { seconds: 5 }); return; }
     const rec = await CM.check(cam, Date.now());
     if (!rec) return;
     if (ui.camId === id) { ui.day = U.ymd(new Date(rec.taken)); ui.recId = rec.id; ui.thumbPage = 0; }
@@ -2001,30 +2082,32 @@
         if (a === 'reconnect') await CM.reconnect();
         if (a === 'notice-close') CM.dismissNotice(act.dataset.nt);
         if (a === 'shared-export') await exportShared();
+        if (a === 'shared-create') await createShared();
+        if (a === 'shared-write') await writeShared();
+        if (a === 'shared-retry') {
+          if (!(await requirePc('設定ファイルへの書き込み'))) return;
+          const r = await CM.syncShared({ prompt: true });
+          if (r === 'written' || r === 'created') toast('設定ファイルに書きました', 'info');
+          else if (r === 'conflict') toast('ほかのPCが先に書き換えていたので、書いていません', 'fail', { seconds: 6 });
+          else if (r === 'same') { CM.shared.writeError = null; toast('設定ファイルと同じなので、書くことはありません', 'info'); }
+          render();
+        }
         if (a === 'shared-hide') { ui.diffHidden = act.dataset.key; renderBanners(); }
         if (a === 'shared-reload' || a === 'shared-revert') {
-          if (a === 'shared-revert' && !(await requirePc('共有の設定に戻す'))) return;
+          if (a === 'shared-revert' && !(await requirePc('設定ファイルの内容に戻す'))) return;
           const res = await CM.loadShared(a === 'shared-revert');
           ui.draft = null;
-          if (res === 'missing') toast('共有フォルダに ' + CM.SHARED_FILE + ' がありません', 'fail', { seconds: 6 });
-          else if (res === 'error') toast('共有の設定ファイルを読めませんでした', 'fail', { seconds: 6 });
-          else if (res === 'same') toast('共有の設定は変わっていません', 'info');
-          else if (res === 'applied' && !CM.sharedDiffers()) toast('共有の設定にしました', 'info');
+          if (res === 'missing') toast('ツールのフォルダに ' + CM.SHARED_FILE + ' がありません', 'fail', { seconds: 6 });
+          else if (res === 'error') toast('設定ファイルを読めませんでした', 'fail', { seconds: 6 });
+          else if (res === 'same') toast('設定ファイルは変わっていません', 'info');
+          else if (res === 'applied' && !CM.sharedDiffers()) toast('設定ファイルの内容にしました', 'info');
           render();
         }
         if (a === 'shared-choose') {
-          const demo = root.CMDemo && root.CMDemo.active;
-          const res = await CM.chooseSharedFolder(demo ? root.CMDemo.sharedRoot : null);
+          const res = await pickToolFolder();
+          if (res === false) return;
           ui.draft = null;
-          if (res === 'missing') toast('「' + CM.sharedRoot.name + '」を共有フォルダにしました。中に ' + CM.SHARED_FILE + ' はまだありません。', 'info', { seconds: 8 });
-          else if (res === 'error') toast('共有の設定ファイルを読めませんでした', 'fail', { seconds: 6 });
-          else toast('共有フォルダ「' + CM.sharedRoot.name + '」の設定を使います', 'info');
-          render();
-        }
-        if (a === 'shared-stop') {
-          if (!(await ask('共有の設定を使うのをやめますか。このPCの設定は今のまま残り、これからはこのPCだけの設定になります。', 'やめる'))) return;
-          await CM.stopShared();
-          toast('共有の設定を使うのをやめました', 'info');
+          sharedChosenToast(res);
           render();
         }
         if (a === 'notice-alerts') {
@@ -2035,7 +2118,6 @@
           CM.dismissNotice(act.dataset.nt);
           setTab('alert');
         }
-        if (a === 'source') { await CM.chooseSourceFolder(); toast('親フォルダ「' + CM.sourceRoot.name + '」を選びました', 'info'); render(); }
         if (a === 'addcam') guardSource(() => cameraModal(null));
         if (a === 'daypop') { ui.dayPop = !ui.dayPop; const d = document.querySelector('.tl-day'); if (d) d.classList.toggle('open', ui.dayPop); }
         if (a === 'setup') setupModal();
@@ -2214,7 +2296,6 @@
   }
 
   function guardSource(fn) {
-    if (!CM.sourceRoot) { toast('先に写真の親フォルダを選んでください', 'fail', { seconds: 5 }); return; }
     fn();
   }
 
@@ -2281,31 +2362,83 @@
 
   function sharedPanel() {
     const sh = CM.shared;
-    const st = !CM.sharedRoot ? '使っていません(このPCだけの設定で動いています)'
-      : CM.needSharedPermission ? '共有フォルダの使用をもう一度許可してください(上の「許可する」)'
-        : sh.status === 'missing' ? '共有フォルダに ' + CM.SHARED_FILE + ' がありません'
+    const st = !CM.sharedRoot ? '<b>まだ選んでいません</b>(このPCだけの設定で動いています)'
+      : CM.needSharedPermission ? 'ツールのフォルダの使用をもう一度許可してください(上の「許可する」)'
+        : sh.status === 'missing' ? 'ツールのフォルダに ' + CM.SHARED_FILE + ' がありません'
           : sh.status === 'error' ? '設定ファイルを読めませんでした(' + esc(sh.error || '') + ')'
-            : CM.sharedDiffers() ? '<b>このPCで変えた設定があり、共有の設定と違います</b>' : '共有の設定と同じです';
-    return '<div class="panel wide" id="sharedPanel"><h3>共有の設定(全員で同じ設定を使う)</h3><div class="form">' +
-      '<label>共有フォルダ</label><div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '未選択') + '</span>' +
-      '<button data-act="shared-choose">' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : '共有フォルダを選ぶ') + '</button>' +
-      (CM.sharedRoot ? '<button data-act="shared-reload">今すぐ読み直す</button><button data-act="shared-revert"' + (sh.settings ? '' : ' disabled') + '>共有の設定に戻す</button><button data-act="shared-stop">共有をやめる</button>' : '') + '</div>' +
+            : sh.writeError ? '<b>設定ファイルに書けませんでした</b>(' + esc(sh.writeError) + ')'
+              : sh.conflict ? '<b>ほかのPCが先に書き換えていたので、このPCの変更は書いていません</b>'
+                : CM.sharedDiffers() ? '<b>このPCで変えた設定があり、設定ファイルと違います</b>' : '設定ファイルと同じです(このPCで変えると設定ファイルにも書きます)';
+    return '<div class="panel wide" id="sharedPanel"><h3>設定ファイル(全員で同じ設定を使う)</h3><div class="form">' +
+      '<label>ツールのフォルダ</label><div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '未選択') + '</span>' +
+      '<button data-act="shared-choose"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button>' +
+      (CM.sharedRoot && CM.shared.status === 'missing' ? '<button class="primary" data-act="shared-create">このPCの設定で作る</button>' : '') +
+      (CM.sharedRoot && CM.shared.status !== 'missing' ? '<button data-act="shared-write">設定ファイルに書き込む</button>' : '') +
+      (CM.sharedRoot ? '<button data-act="shared-reload">今すぐ読み直す</button><button data-act="shared-revert"' + (sh.settings ? '' : ' disabled') + '>設定ファイルの内容に戻す</button>' : '') + '</div>' +
+      (CM.htmlFolderPath() ? '<label>このHTMLの場所</label><div>' + esc(CM.htmlFolderPath()) + '</div>' : '') +
       '<label>状態</label><div>' + st + (sh.readAt ? '<span class="muted">  最後に読んだ時刻 ' + U.fmtDateTime(sh.readAt) + (sh.fileTime ? '、ファイルの更新 ' + U.fmtDateTime(sh.fileTime) : '') + '</span>' : '') + '</div>' +
-      '<div class="full muted">ツールのHTMLと同じ共有フォルダを選ぶと、その中の ' + CM.SHARED_FILE + ' を起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読みます(読むだけで、共有フォルダには書き込みません)。' +
-      '共有のファイルが新しくなったら、このPCの設定もそれに合わせます。このPCで変えた設定は、共有のファイルが差し替わるまでこのPCだけに残ります。PC名・操作者名・記録は共有されません。</div>' +
-      '<label>設定を書き出す</label><div class="row"><button class="primary" data-act="export-settings">設定を書き出す(共有用)</button>' +
-      '<span class="muted">' + CM.SHARED_FILE + ' をこのPCに保存します。全員に反映するには、共有フォルダに置いてください(前のファイルは差し替え)。</span></div>' +
+      '<div class="full muted">設定は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置きます。起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読み、どのPCで設定を変えてもこのファイルに書くので、全員が同じ設定になります。' +
+      'ブラウザは自分の置き場所を開けないため、各PCで一度だけこのHTMLがあるフォルダを選びます。書く前に読み直し、ほかのPCが先に書き換えていたら上書きせずに知らせます。PC名・操作者名・記録は入りません。</div>' +
+      '<label>設定を書き出す</label><div class="row"><button data-act="export-settings">設定を書き出す</button>' +
+      '<span class="muted">' + CM.SHARED_FILE + ' をこのPCに保存します(控えや、書き込めないフォルダに手で置くとき用)。</span></div>' +
       '<label>ファイルから読み込む</label><div class="row"><button data-act="import-settings">ファイルから読み込む</button><input type="file" id="importFile" accept=".json,application/json" class="hidden">' +
       '<span class="muted">読み込んだ設定は「保存」を押すと反映されます。</span></div>' +
       '</div></div>';
   }
 
-  /* 設定を書き出す(共有用)。PC名・操作者名・記録・フォルダの場所は入らない */
+  /* ツールのフォルダ(このHTMLがあるフォルダ)を選ぶ。名前がこのHTMLの場所と違えば確かめる。やめたら false */
+  async function pickToolFolder() {
+    const demo = root.CMDemo && root.CMDemo.active;
+    const h = demo ? root.CMDemo.sharedRoot : await root.showDirectoryPicker({ id: 'cm-shared', mode: 'readwrite' });
+    const here = CM.htmlFolderPath();
+    if (!demo && here && CM.leafDiffers(here, h) && !(await ask('選んだフォルダ「' + h.name + '」は、このHTMLがあるフォルダ「' + CM.pathLeaf(here) + '」と名前が違います。設定ファイルはこのHTMLと同じフォルダに置きます。このフォルダを使いますか。', '使う'))) return false;
+    return CM.chooseSharedFolder(h);
+  }
+
+  /* ツールのフォルダを選んだ後の知らせ */
+  function sharedChosenToast(res) {
+    const name = CM.sharedRoot ? CM.sharedRoot.name : '';
+    if (res === 'created') toast('ツールのフォルダ「' + name + '」に ' + CM.SHARED_FILE + ' を作りました(このPCの今の設定)', 'info', { seconds: 8 });
+    else if (res === 'missing') toast('「' + name + '」に ' + CM.SHARED_FILE + ' を作れませんでした。' + (CM.shared.writeError || ''), 'fail', { seconds: 10 });
+    else if (res === 'error') toast('設定ファイルを読めませんでした', 'fail', { seconds: 6 });
+    else toast('ツールのフォルダ「' + name + '」の設定を使います', 'info');
+  }
+
+  /* ツールのフォルダに設定ファイルを作る(まだないとき) */
+  async function createShared() {
+    if (!(await requirePc('設定ファイルを作る'))) return;
+    if (!(await ask('ツールのフォルダ「' + CM.sharedRoot.name + '」に ' + CM.SHARED_FILE + ' を、このPCの今の設定で作ります。PC名・操作者名・記録は入りません。この後、ブラウザが書き込みの許可を聞くので「変更を保存」などを選んでください。', '作る'))) return;
+    try {
+      await CM.writeSharedFile(false);
+      toast(CM.SHARED_FILE + ' をツールのフォルダに作りました', 'info', { seconds: 6 });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      await tell((e && e.message) || String(e));
+    }
+    ui.draft = null;
+    render();
+  }
+  /* 設定ファイルを、このPCの今の設定で上書きする(全員に効く) */
+  async function writeShared() {
+    if (!(await requirePc('設定ファイルへの書き込み'))) return;
+    if (ui.tab === 'settings' && ui.draftDirty) { tell('設定タブに保存していない変更があります。「保存」を押してから書き込んでください。'); return; }
+    if (!(await ask('ツールのフォルダの ' + CM.SHARED_FILE + ' を、このPCの今の設定で上書きします。このファイルを読んでいる全員のPCの設定が、次に読み直したときにこの内容に変わります。PC名・操作者名・記録は入りません。', '書き込む'))) return;
+    try {
+      await CM.writeSharedFile(true);
+      toast('設定ファイルを書き換えました。全員のPCに順に反映されます。', 'info', { seconds: 8 });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      await tell((e && e.message) || String(e));
+    }
+    render();
+  }
+
+  /* 設定を書き出す。PC名・操作者名・記録・フォルダの場所は入らない */
   async function exportShared() {
     if (!(await requirePc('設定の書き出し'))) return;
     if (ui.tab === 'settings' && ui.draftDirty) { tell('設定タブに保存していない変更があります。「保存」を押してから書き出してください。'); return; }
     CM.download(CM.SHARED_FILE, CM.sharedExportText(), 'application/json');
-    toast(CM.SHARED_FILE + ' を書き出しました。全員に反映するには、ツールのHTMLと同じ共有フォルダに置いてください(前のファイルは差し替えます)。', 'info', { seconds: 10 });
+    toast(CM.SHARED_FILE + ' を書き出しました。全員に反映するには、ツールのHTMLと同じツールのフォルダに置いてください(前のファイルは差し替えます)。', 'info', { seconds: 10 });
   }
 
   async function importSettings(file) {

@@ -4,23 +4,22 @@ const assert = require('node:assert');
 const U = require('../js/util.js');
 const S = require('../js/settings.js');
 
-test('ファイル名から日時を読む', () => {
-  const t = U.parseFilenameDate('cam1_20261216_093015.jpg', 'YYYYMMDD_HHmmss');
-  assert.strictEqual(t, new Date(2026, 11, 16, 9, 30, 15).getTime());
-  assert.strictEqual(U.parseFilenameDate('2026-12-16 09.30.jpg', 'YYYY-MM-DD HH.mm'), new Date(2026, 11, 16, 9, 30).getTime());
-  assert.strictEqual(U.parseFilenameDate('photo.jpg', 'YYYYMMDD_HHmmss'), null);
-  assert.strictEqual(U.parseFilenameDate('20261340_000000.jpg', 'YYYYMMDD_HHmmss'), null); // 13月はない
-});
-
-test('写真の選び方: 最新とファイル名', () => {
+test('写真の選び方: 更新日時がいちばん新しいもの(ファイル名は見ない)', () => {
   const files = [
     { name: 'a_20261216_090000.jpg', lastModified: 300 },
-    { name: 'b_20261216_100000.jpg', lastModified: 100 },
+    { name: 'b_20261216_100000.JPG', lastModified: 100 },
+    { name: 'なんでも.jfif', lastModified: 500 },
     { name: 'note.txt', lastModified: 999 },
   ];
-  assert.strictEqual(U.pickImage(files, 'latest').file.name, 'a_20261216_090000.jpg');
-  assert.strictEqual(U.pickImage(files, 'filename', 'YYYYMMDD_HHmmss').file.name, 'b_20261216_100000.jpg');
-  assert.strictEqual(U.pickImage([{ name: 'x.txt' }], 'latest'), null);
+  assert.strictEqual(U.pickImage(files).file.name, 'なんでも.jfif');
+  assert.strictEqual(U.pickImage([{ name: 'x.txt' }]), null);
+  assert.strictEqual(U.isImageName('IMG_0001.JPG'), true);
+});
+
+test('フォルダの書き方をそろえる(前の版の設定)', () => {
+  assert.strictEqual(U.normFolder('C:\\写真\\camera01', '写真'), 'camera01');
+  assert.strictEqual(U.normFolder(' camera01/ ', 'x'), 'camera01');
+  assert.strictEqual(U.normFolder('a\\b', ''), 'a/b');
 });
 
 test('画素の違いの割合と範囲', () => {

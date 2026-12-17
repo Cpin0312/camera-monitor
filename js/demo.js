@@ -60,7 +60,8 @@
   }
 
   function timeOf(name) {
-    return U.parseFilenameDate(name, 'YYYYMMDD_HHmmss');
+    const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.jpg$/.exec(name);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
   }
 
   const cache = new Map();
@@ -206,7 +207,7 @@
       cam.name = c.name;
       cam.areaId = i < 2 ? 'area_a' : 'area_b';
       cam.folder = c.folder;
-      cam.pick = 'filename';
+      cam.path = 'D:\\カメラ写真\\' + c.folder; // デモの作り物のパス(表示用)
       cam.interval = i === 0 ? 1 : 5;
       cam.alerts.change.on = true;
       cam.alerts.change.sens = 5;
@@ -258,18 +259,32 @@
   /* デモの共有フォルダ。中の設定ファイルはデモの設定で、アプリ名だけ変えてある(読み込んだのが分かるように) */
   const sharedRoot = {
     kind: 'directory',
-    name: 'デモの共有フォルダ',
+    name: 'デモのツールのフォルダ',
     async *entries() { yield ['camera-monitor-settings.json', await this.getFileHandle('camera-monitor-settings.json')]; },
     async getFileHandle(name) {
       if (name !== 'camera-monitor-settings.json') throw notFound();
-      const s = demoSettings();
-      s.appName = 'カメラ監視(デモ・共有の設定)';
-      const text = JSON.stringify(s, null, 2);
-      return { kind: 'file', name: name, getFile: async () => new File([text], name, { type: 'application/json', lastModified: SHARED_TIME }) };
+      if (sharedText === null) {
+        const s = demoSettings();
+        s.appName = 'カメラ監視(デモ・共有の設定)';
+        sharedText = JSON.stringify(s, null, 2);
+      }
+      return {
+        kind: 'file', name: name,
+        getFile: async () => new File([sharedText], name, { type: 'application/json', lastModified: sharedTime }),
+        // デモでは、書いた内容はページの中だけに残る(閉じると元に戻る)
+        createWritable: async () => {
+          const parts = [];
+          return {
+            write: async (b) => { parts.push(typeof b === 'string' ? b : await b.text()); },
+            close: async () => { sharedText = parts.join(''); sharedTime = Date.now(); },
+          };
+        },
+      };
     },
     async getDirectoryHandle() { throw notFound(); },
   };
-  const SHARED_TIME = Date.now() - 3600000;
+  let sharedText = null;
+  let sharedTime = Date.now() - 3600000;
 
   root.CMDemo = { active, start, sourceRoot, sharedRoot, clock: DemoClock, ledColors: { on: LEDS.map((l) => l.color), off: LED_OFF } };
 })(window);

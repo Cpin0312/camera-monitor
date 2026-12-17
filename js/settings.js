@@ -85,9 +85,7 @@
       no: no,
       name: 'カメラ' + no,
       areaId: settings.areas[0] ? settings.areas[0].id : '',
-      folder: '',
-      pick: 'latest',
-      nameFormat: 'YYYYMMDD_HHmmss',
+      path: '', // 写真のフォルダの絶対パス(全員で同じ。各PCは初回にこのフォルダを一度選び、ブラウザが覚える)
       interval: n.defaultInterval,
       enabled: true,
       alerts: defaultCameraAlerts(n.defaultSens),
@@ -162,6 +160,11 @@
       cam.alerts = {};
       for (const k of Object.keys(da)) cam.alerts[k] = Object.assign({}, da[k], (c.alerts && c.alerts[k]) || {});
       delete cam.baselineFile; delete cam.baselineAt; // 基準画像は前の版の機能
+      delete cam.pick; delete cam.nameFormat; // 写真はいつも更新日時がいちばん新しいものを使う(ファイル名の日時で選ぶのは前の版の機能)
+      // folder は前の版(親フォルダの中のフォルダ名)の設定。新しいカメラにはなく、フォルダはPCごとに選ぶ
+      if (typeof cam.folder === 'string') cam.folder = cam.folder.replace(/\\/g, '/').trim(); else delete cam.folder;
+      cam.path = typeof cam.path === 'string' ? cam.path.trim().slice(0, 400) : '';
+      delete cam.folderName; // 作りかけの版の目印(使わない)
       const fc = parseInt(cam.alerts.fail.count, 10);
       cam.alerts.fail.count = isFinite(fc) && fc >= 1 ? Math.min(1000, fc) : null;
       cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
