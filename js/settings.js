@@ -142,6 +142,7 @@
       ev: 0,
       alertOn: 'both',
       blink: false,
+      blinkEnd: true, // 点滅が終わった時も知らせる(点滅を見る時だけ)
     };
   }
 
@@ -161,6 +162,7 @@
       ev: cleanEv(l && l.ev),
       alertOn: cleanAlertOn(l && l.alertOn),
       blink: !!(l && l.blink),
+      blinkEnd: !(l && l.blinkEnd === false),
     };
   }
 

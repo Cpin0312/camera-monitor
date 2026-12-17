@@ -911,7 +911,7 @@
     const byId = {};
     (leds || []).forEach((l) => { byId[l.id] = l; });
     st.hist = st.hist || {}; st.on = st.on || {};
-    const started = [], blinking = [];
+    const started = [], ended = [], blinking = [];
     for (const x of cur || []) {
       const l = byId[x.id];
       if (!l || !l.blink) { delete st.hist[x.id]; delete st.on[x.id]; continue; }
@@ -920,12 +920,15 @@
       let n = 0;
       for (let i = 1; i < h.length; i++) if (h[i] !== h[i - 1]) n++;
       if (!st.on[x.id] && n >= swaps) { st.on[x.id] = true; started.push({ id: x.id, name: x.name, swaps: n, photos: h.length }); }
-      else if (st.on[x.id] && n === 0 && h.length >= photos) delete st.on[x.id];
+      else if (st.on[x.id] && n === 0 && h.length >= photos) {
+        delete st.on[x.id];
+        if (l.blinkEnd !== false) ended.push({ id: x.id, name: x.name, end: true, on: !!x.on }); // 終わった時の状態も知らせる
+      }
       if (st.on[x.id]) blinking.push(x.id);
     }
-    return { started, blinking };
+    return { started, ended, blinking };
   };
-  CM.blinkText = (list) => (list || []).map((b) => b.name + ': 点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
+  CM.blinkText = (list) => (list || []).map((b) => b.end ? b.name + ': 点滅が終わり、今は' + (b.on ? '点灯' : '消灯') : b.name + ': 点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
   /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
@@ -1027,7 +1030,8 @@
               if (!r.blink) r.blink = {};
               const b = CM.blinkStep(r.blink, cur, leds);
               blinking = b.blinking;
-              if (b.started.length) { rec.blink = b.started; rec.alertTypes.push('blink'); }
+              const ev = b.started.concat(b.ended);
+              if (ev.length) { rec.blink = ev; rec.alertTypes.push('blink'); }
             }
             if (blinking.length) rec.leds.forEach((x) => { if (blinking.indexOf(x.id) >= 0) x.blink = true; });
             if (prevLeds) {
@@ -1669,7 +1673,8 @@
             if (blinkOn) {
               const b = CM.blinkStep(bst, cur, leds);
               blinking = b.blinking;
-              if (b.started.length) rec.blink = b.started;
+              const ev = b.started.concat(b.ended);
+              if (ev.length) rec.blink = ev;
             }
             if (blinking.length) rec.leds.forEach((x) => { if (blinking.indexOf(x.id) >= 0) x.blink = true; });
             const changes = CM.ledChangesOf(cur, prev, leds).filter((c) => blinking.indexOf(c.id) < 0); // 点滅中の範囲は、入れ替わりごとには数えない

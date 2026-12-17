@@ -421,7 +421,7 @@
         return '<tr' + (ed ? ' data-fe-row="' + i + '"' + (i === opts.sel ? ' class="sel"' : '') + ' title="右クリックで消す・大きく出す"'
           : ' data-lid="' + esc(r.id) + '"' + (r.chg !== undefined || (opts.selLid && opts.selLid === r.id) ? ' class="' + (r.chg !== undefined ? 'chg' : '') + (opts.selLid && opts.selLid === r.id ? ' sel' : '') + '"' : '') + ' title=""押すと、写真のこの場所へ移動して大きく出します"') + '>' +
           '<td>' + name + '</td>' + ev + '<td' + (ed ? ' data-fe-v="' + i + '"' : '') + '>' + (r.v == null ? '-' : r.v) + ' ' + ledChip(on) + chg + '</td><td>' + th + '</td>' +
-          (ed ? '<td>' + alertWaySelect('data-fe-way', i, r.alertOn) + blinkCheck('data-fe-blink', i, r.blink) + '</td>' : '') + '</tr>';
+          (ed ? '<td>' + alertWaySelect('data-fe-way', i, r.alertOn) + blinkCheck('data-fe-blink', i, r.blink, r.blinkEnd) + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table>';
   }
   /* 監視範囲のアラーム(どの変わり方で出すか)を選ぶ欄。attr は data-fe-way / data-led-way */
@@ -431,8 +431,9 @@
       S.LED_ALERT_WAYS.map((w) => '<option value="' + w.id + '"' + (w.id === cur ? ' selected' : '') + '>' + w.name + '</option>').join('') + '</select>';
   }
   /* 監視範囲で点滅も見るかの印。attr は data-fe-blink / data-led-blink */
-  function blinkCheck(attr, i, on) {
-    return '<label class="blink-ck" title="直近の写真で点灯・消灯が何回も入れ替わったら「点滅」のアラームを出します(枚数と回数は設定タブ)"><input type="checkbox" ' + attr + '="' + i + '"' + (on ? ' checked' : '') + '> 点滅</label>';
+  function blinkCheck(attr, i, on, end) {
+    return '<label class="blink-ck" title="直近の写真で点灯・消灯が何回も入れ替わったら「点滅」のアラームを出します(枚数と回数は設定タブ)"><input type="checkbox" ' + attr + '="' + i + '"' + (on ? ' checked' : '') + '> 点滅</label>' +
+      '<label class="blink-ck" title="点滅が終わった時にも、その時の点灯・消灯を添えてアラームを出します(「点滅」を選んだ時だけ)"><input type="checkbox" ' + attr + 'end="' + i + '"' + (end !== false ? ' checked' : '') + '> 終わりも</label>';
   }
   /* 記録の監視範囲(leds)と変化(changes)を一覧にする。diffIds があれば、その範囲を「違う」として色を付ける(見比べ) */
   function ledListHtml(leds, changes, emptyText, diffIds) {
@@ -1669,7 +1670,7 @@
     const HELP = {
       change: 'ひとつ前の写真と比べて',
       led: '監視範囲の点灯・消灯が変わったとき(監視範囲は下で描きます)',
-      blink: '「点滅」を選んだ監視範囲が、直近の写真で何回も入れ替わったとき(枚数と回数は設定タブ)',
+      blink: '「点滅」を選んだ監視範囲が、直近の写真で何回も入れ替わったとき。「終わりも」を選んだ範囲は、点滅が終わった時もその時の点灯・消灯を添えて(枚数と回数は設定タブ)',
     };
     const alertRow = (t) => '<label><input type="checkbox" data-al="' + t.id + '"' + (a[t.id].on ? ' checked' : '') + '> ' + t.name + '</label><div>' +
       (t.id === 'led' || t.id === 'blink' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
@@ -1760,7 +1761,7 @@
             '<td data-led-v="' + i + '">' + (n.v == null ? '<span class="muted">写真を出すと出ます</span>' : n.v) + '</td>' +
             '<td><input type="number" data-led-th="' + i + '" value="' + l.threshold + '" min="0" max="255" step="1" style="width:76px" aria-label="しきい値(0〜255)"></td>' +
             '<td data-led-on="' + i + '">' + ledChip(n.on) + '</td>' +
-            '<td>' + alertWaySelect('data-led-way', i, l.alertOn) + blinkCheck('data-led-blink', i, l.blink) + '</td></tr>';
+            '<td>' + alertWaySelect('data-led-way', i, l.alertOn) + blinkCheck('data-led-blink', i, l.blink, l.blinkEnd) + '</td></tr>';
         }).join('') + '</tbody></table>' +
         '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。点灯と消灯の明るさが離れるように露出を決め、その間にしきい値を置いてください。写真そのものは変えません。</div>' +
         '<div class="muted" style="margin-top:4px">アラームは、監視範囲ごとに「両方」「消灯→点灯」「点灯→消灯」から選べます。選んでいない変わり方では、アラートを出しません。「点滅」に印を付けた範囲は、直近の写真で何回も入れ替わったら「点滅」のアラームを1件出し、点滅している間は入れ替わりごとのアラートを出しません(枚数と回数は設定タブ)。保存すると、これまでの記録にも当てるか聞きます。</div>';
@@ -1805,6 +1806,10 @@
       if (el.dataset.ledBlink != null) {
         const l = leds[+el.dataset.ledBlink];
         if (l) l.blink = !!el.checked;
+      }
+      if (el.dataset.ledBlinkend != null) {
+        const l = leds[+el.dataset.ledBlinkend];
+        if (l) l.blinkEnd = !!el.checked;
       }
       if (el.dataset.ledTh != null) {
         const l = leds[+el.dataset.ledTh];
@@ -1927,7 +1932,7 @@
   }
 
   /* 監視範囲の比べる部分(場所・しきい値・数)。名前だけの変更では検査し直さない */
-  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev), S.cleanAlertOn(l.alertOn), !!l.blink])); }
+  function ledKey(list) { return JSON.stringify((list || []).map((l) => [l.id, l.rect, l.threshold, S.cleanEv(l.ev), S.cleanAlertOn(l.alertOn), !!l.blink, l.blinkEnd !== false])); }
   /* これまでの記録を、今の監視範囲で検査し直すか聞いて、始める */
   async function offerRecheck(camId, lead) {
     const cam = CM.camera(camId);
@@ -2301,7 +2306,7 @@
         if (!frames.length) { box.innerHTML = '<div class="muted">まだ' + word + 'がありません。写真の上をドラッグしてください。</div>'; return; }
         if (isLed) {
           box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div>' +
-            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold, alertOn: f.alertOn, blink: !!f.blink })), { edit: true, sel: sel });
+            areaTableHtml(frames.map((f) => ({ id: f.id, name: f.name, ev: f.ev, v: S.applyEv(brightness(pxOf(f)), f.ev), th: f.threshold, alertOn: f.alertOn, blink: !!f.blink, blinkEnd: f.blinkEnd !== false })), { edit: true, sel: sel });
           return;
         }
         box.innerHTML = '<div class="fe-count">' + word + ' ' + frames.length + ' 個</div><table class="list fe-tbl"><thead><tr><th>名前</th></tr></thead><tbody>' +
@@ -2522,6 +2527,13 @@
           const f = frames[+el.dataset.feBlink];
           snap();
           f.blink = !!el.checked;
+          changed = true;
+          refresh();
+        }
+        if (el.dataset.feBlinkend != null) {
+          const f = frames[+el.dataset.feBlinkend];
+          snap();
+          f.blinkEnd = !!el.checked;
           changed = true;
           refresh();
         }
