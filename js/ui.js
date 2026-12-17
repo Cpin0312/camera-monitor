@@ -27,6 +27,7 @@
     // 最初は期間を決めずに未対応を全部出す。auto: 期間を「今日までの7日」に合わせ続ける(期間を自分で変えたら外れる)
     alertFilter: { from: '', to: '', area: '', cam: '', type: '', stage: 'open', auto: false },
     alertSel: null,
+    alertScroll: { follow: true, top: 0, reveal: false }, // アラートの一覧の位置(ふだんは一番下=最新に付いていく)
     alertPick: new Set(), // 一括更新のためにチェックで選んだアラート
     hist: { cam: '', from: U.ymd(new Date()), to: U.ymd(new Date()), result: '', items: null, shown: 120, sel: new Set(),
       order: localStorage.getItem('cm.histOrder') || 'new', view: localStorage.getItem('cm.histView') || 'cards' },
@@ -107,10 +108,12 @@
     render();
   }
 
-  async function setTab(t) {
+  async function setTab(t, reveal) {
     if (ui.tab === 'settings' && t !== 'settings' && ui.draftDirty) {
       if (!(await ask('設定の変更をまだ保存していません。保存せずにほかの画面へ移りますか。', '保存せずに移る', { danger: true }))) return;
     }
+    // アラートを開いたときは一覧の一番下(最新)から。ほかの画面から選んだアラートは見える所に出す
+    if (t === 'alert') ui.alertScroll = { follow: true, top: 0, reveal: !!reveal };
     ui.tab = t;
     localStorage.setItem('cm.tab', t);
     if (t === 'settings') { ui.draft = JSON.parse(JSON.stringify(CM.settings)); ui.draftDirty = false; }
@@ -140,7 +143,7 @@
     el.addEventListener('click', (e) => {
       const act = e.target.dataset.act;
       if (act === 'ok') el.remove();
-      if (act === 'open') { el.remove(); ui.alertSel = opts.alertId; Object.assign(ui.alertFilter, { stage: '', cam: '', area: '', type: '', from: '', to: '', auto: false }); setTab('alert'); }
+      if (act === 'open') { el.remove(); ui.alertSel = opts.alertId; Object.assign(ui.alertFilter, { stage: '', cam: '', area: '', type: '', from: '', to: '', auto: false }); setTab('alert', true); }
     });
     if (!opts.sticky) setTimeout(() => el.remove(), (opts.seconds || 4) * 1000);
   }
@@ -713,7 +716,7 @@
     if (!b) return;
     ui.alertSel = b.dataset.tickAlert;
     ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = ''; ui.alertFilter.auto = false;
-    setTab('alert');
+    setTab('alert', true);
   });
   setTimeout(tickNext, 0);
   /* 「期間を外して見る」「アラートタブで見る」: 期間などの絞り込みを外してアラートタブを出す(値はカメラの番号、または period) */
@@ -1191,7 +1194,8 @@
     const sel = CM.alerts.find((a) => a.id === ui.alertSel) || null;
     const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (f.cam === c.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
     // 絞り込みで見えなくなった選択は外す
-    const shownList = list.slice(0, 500);
+    // 上が古く、下が新しい(いちばん新しい500件)。一覧はふだん一番下(最新)を見せる
+    const shownList = list.slice().sort((a, b) => b.at - a.at).slice(0, 500).reverse();
     { const vis = new Set(shownList.map((a) => a.id)); for (const id of [...ui.alertPick]) if (!vis.has(id)) ui.alertPick.delete(id); }
     const rows = shownList.map((a) => {
       const cam = CM.camera(a.cameraId);
@@ -1207,11 +1211,54 @@
       '<label>状態 <select data-af="stage"><option value="">すべて</option><option value="open"' + (f.stage === 'open' ? ' selected' : '') + '>対応が終わっていないもの</option>' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (f.stage === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
       '<span class="grow"></span><span class="sel-count">チェック ' + ui.alertPick.size + '件</span><button id="alertPickClear"' + (ui.alertPick.size ? '' : ' disabled') + '>チェックをすべて外す</button><button id="alertBulk"' + (ui.alertPick.size ? '' : ' disabled') + ' title="一覧のチェックで選んだアラートの対応状況をまとめて変えます">選んだアラートを一括更新(' + ui.alertPick.size + ')</button><button id="alertCsv">一覧をCSVで書き出す</button></div></div>' +
       outsideHtml +
-      '<div class="split"><div class="panel" style="padding:0;max-height:calc(100vh - 230px);overflow:auto">' +
-      (list.length ? '<table class="list alist"><thead><tr><th class="pick"><input type="checkbox" id="alertPickAll" title="表示中をすべて選ぶ・外す" aria-label="すべて選ぶ"' + (shownList.length && shownList.every((a) => ui.alertPick.has(a.id)) ? ' checked' : '') + '></th><th>発生日時</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      '<div class="split alert-split"><div class="panel alert-list" id="alertList">' +
+      (list.length ? '<table class="list alist"><thead><tr><th class="pick"><input type="checkbox" id="alertPickAll" title="表示中をすべて選ぶ・外す" aria-label="すべて選ぶ"' + (shownList.length && shownList.every((a) => ui.alertPick.has(a.id)) ? ' checked' : '') + '></th><th title="上が古く、下が新しい順です">発生日時 ▲</th><th>カメラ</th><th>種類</th><th>差・理由</th><th>状態</th><th>最後に触った人</th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="noimg" style="padding:30px">条件に合うアラートはありません</div>') +
-      '</div><div class="panel" id="alertDetail">' + alertDetailHtml(sel) + '</div></div>';
+      '</div><div class="panel" id="alertDetail">' + alertDetailHtml(sel, await alertLeds(sel)) + '</div></div>';
+    alertListScroll($('#alertList', view));
     hydrate(view);
+  }
+
+  /* アラートの一覧の位置: ふだんは一番下(最新)に付いていく。自分で上へ動かしたらその場所を保ち、一番下へ戻すとまた付いていく */
+  function alertListScroll(box) {
+    if (!box) return;
+    const st = ui.alertScroll;
+    const bottom = () => Math.max(0, box.scrollHeight - box.clientHeight);
+    box.scrollTop = st.follow ? bottom() : Math.min(st.top, bottom());
+    if (st.reveal) {
+      // 通知やほかの画面から開いたアラートは、一覧の見える所に出す
+      st.reveal = false;
+      const row = box.querySelector('tr.sel');
+      if (row) {
+        const head = box.querySelector('thead');
+        const hh = head ? head.offsetHeight : 0;
+        const top = row.offsetTop, h = row.offsetHeight;
+        if (top - hh < box.scrollTop) box.scrollTop = Math.max(0, top - hh);
+        else if (top + h > box.scrollTop + box.clientHeight) box.scrollTop = top + h - box.clientHeight;
+      }
+    }
+    st.top = box.scrollTop;
+    st.follow = bottom() - box.scrollTop < 4;
+    box.addEventListener('scroll', () => {
+      st.top = box.scrollTop;
+      st.follow = bottom() - box.scrollTop < 4;
+    }, { passive: true });
+  }
+
+  /* アラートの写真の横に出す監視範囲。アラートに測った結果がなければ、その写真の記録から、それもなければカメラの監視範囲の場所だけ */
+  async function alertLeds(a) {
+    if (!a) return null;
+    const cam = CM.camera(a.cameraId);
+    if (a.leds && a.leds.length) return { leds: a.leds, changes: a.ledChanges || null };
+    if (!cam || !cam.leds || !cam.leds.length) return null;
+    let rec = null;
+    try {
+      const day = a.recordDay || U.ymd(new Date(a.at));
+      await CM.loadDay(day);
+      rec = CM.recordsFor(cam.id, day).find((r) => r.id === a.recordId) || null;
+    } catch (e) { rec = null; }
+    if (rec && rec.leds && rec.leds.length) return { leds: rec.leds, changes: rec.ledChanges || null };
+    return { leds: camLeds(cam).map((l) => Object.assign(l, { ev: (cam.leds.find((x) => x.id === l.id) || {}).ev })), changes: null, none: true };
   }
 
   /* 一括更新: いまの絞り込みで一覧に出ているアラートの対応状況をまとめて変える。実行の前に確かめる */
@@ -1258,17 +1305,20 @@
     };
   }
 
-  function alertDetailHtml(a) {
+  function alertDetailHtml(a, al) {
     if (!a) return '<div class="muted">左の一覧からアラートを選ぶと、ここに写真と対応の記録が出ます。</div>';
     const cam = CM.camera(a.cameraId);
+    // 写真は定期撮影と同じ見せ方: 決まった大きさの枠に元の写真、横に監視範囲の一覧(押すとその場所へ拡大)。
+    // 写真の上の枠は、監視範囲の確認の画面と同じ線と色で出す
     const imgBox = a.file && cam
-      ? '<div class="detail-img" data-pzlink="alert-' + a.id + '"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + ledAttr(a.leds, a.ledChanges) + '>読み込み中…</div></div>'
+      ? '<div class="detail-img" data-pzlink="alert-' + a.id + '"><div class="noimg" data-cam="' + cam.id + '" data-file="' + esc(a.file) + '"' + (a.rect ? ' data-rect=\'' + esc(JSON.stringify(a.rect)) + '\'' : '') + (al ? ledAttr(al.leds, null) : '') + '>読み込み中…</div></div>'
       : '<div class="detail-img"><div class="noimg">' + (a.type === 'fail' ? '撮影失敗のため写真はありません' : '写真の記録がありません') + '</div></div>';
-    const base = '';
+    const side = al
+      ? areaSideHtml(al.leds, al.changes, null, 'この写真では判定していません').replace('<div class="area-side">', '<div class="area-side">' + (al.none ? '<div class="muted" style="margin-bottom:4px">この写真では測っていないので、場所だけです</div>' : ''))
+      : '<div class="area-side"><div class="fe-count">監視範囲 0 個</div><div class="muted">' + (cam ? 'このカメラには監視範囲がありません。' : '') + '</div></div>';
     return '<h3>' + esc(CM.alertMessage(a)) + '</h3>' +
       '<div class="muted" style="margin-bottom:8px">' + U.fmtDateTime(a.at) + (a.file ? '  ' + esc(a.file) : '') + '</div>' +
-      imgBox + base +
-      (a.type === 'led' && a.leds ? ledListHtml(a.leds, a.ledChanges) : '') +
+      '<div class="al-photo"><div class="al-pcol">' + imgBox + '</div>' + side + '</div>' +
       '<div class="row" style="margin:10px 0"><label>対応状況 <select id="stageSel">' + CM.settings.stages.map((s) => '<option value="' + s.id + '"' + (s.id === a.stageId ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></label>' +
       '<label>対応した人 <input type="text" id="stageUser" list="nameList" value="' + esc(CM.user) + '" maxlength="40" placeholder="名前" style="width:140px"></label>' +
       '<datalist id="nameList">' + CM.recentNames().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
@@ -2690,7 +2740,7 @@
           if (newest) ui.alertSel = newest.id;
           ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.area = ''; ui.alertFilter.type = ''; ui.alertFilter.from = ''; ui.alertFilter.to = ''; ui.alertFilter.auto = false;
           CM.dismissNotice(act.dataset.nt);
-          setTab('alert');
+          setTab('alert', true);
         }
         if (a === 'addcam') guardSource(() => cameraModal(null));
         if (a === 'daypop') { ui.dayPop = !ui.dayPop; const d = document.querySelector('.tl-day'); if (d) d.classList.toggle('open', ui.dayPop); }
@@ -2794,7 +2844,7 @@
       if (btn.id === 'captureNow') { btn.disabled = true; await captureNow(cam.id); return; }
       if (btn.id === 'togglePause') { await togglePause(cam.id); return; }
       if (btn.id === 'editCam') { cameraModal(cam.id); return; }
-      if (btn.dataset.alert) { ui.alertSel = btn.dataset.alert; ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.from = ''; ui.alertFilter.auto = false; setTab('alert'); return; }
+      if (btn.dataset.alert) { ui.alertSel = btn.dataset.alert; ui.alertFilter.stage = ''; ui.alertFilter.cam = ''; ui.alertFilter.from = ''; ui.alertFilter.auto = false; setTab('alert', true); return; }
       // ライブ
       if (btn.dataset.lp) { ui.livePage = Math.max(0, ui.livePage + parseInt(btn.dataset.lp, 10)); render(); return; }
       // アラート

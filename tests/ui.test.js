@@ -726,6 +726,51 @@ async function ledRun() {
   }
   check($$(w, '#alertDetail .led-list tbody tr').length === 3, 'アラートの詳細にも枠の一覧');
   check($$(w, '#alertDetail tr.chg').length >= 1, '変わった枠に印が付く');
+  // アラートの写真は定期撮影と同じ見せ方(決まった枠の写真+横の監視範囲の一覧)。写真の上の枠は監視範囲の確認の画面と同じ
+  {
+    check(!!$(w, '#alertDetail .al-photo .al-pcol .detail-img.pz') && !!$(w, '#alertDetail .al-photo > .area-side table.area-tbl'), 'アラートの写真の横に、定期撮影と同じ監視範囲の一覧');
+    check(!!$(w, '#alertDetail .al-pcol .pzbar [data-pzb="rr"]'), 'アラートの写真にも拡大・回転の帯');
+    const ovl = $(w, '#alertDetail .ovl');
+    check(ovl && !ovl.classList.contains('nodraw') && $$(w, '#alertDetail .led-box').length === 3 && $$(w, '#alertDetail .led-box .led-tag').length === 3, 'アラートの写真の枠は名前つきで出る(監視範囲の確認と同じ)');
+    check($$(w, '#alertDetail .led-box').every((b) => /^(on|off|unk)$/.test([...b.classList].find((c) => /^(on|off|unk)$/.test(c)) || '')), '枠の色は点灯・消灯・測れていないで分かれる');
+    check(!$$(w, '#alertDetail .led-box.chg').length, '写真の枠には確認の画面にない印を付けない(変化は横の一覧で分かる)');
+    const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'css', 'app.css'), 'utf8');
+    check(/#alertDetail \.led-box\.on \.led-tag \{ color: #30a46c; \}/.test(css) && /\.al-photo \{[^}]*height: clamp\(/.test(css), '枠の字は確認の画面と同じ色、写真の枠は決まった高さ');
+    const arow = $(w, '#alertDetail table.area-tbl tr[data-lid]');
+    click(w, arow, 'アラートの監視範囲の行'); await sleep(50);
+    check(arow.classList.contains('sel'), 'アラートの一覧の行を押すと、その監視範囲へ移動する');
+    click(w, $(w, '#alertDetail .pzbar [data-pzb="reset"]'), '全体'); await sleep(50);
+  }
+  // アラートの一覧は上が古く下が新しい。ふだんは一番下(最新)を見せ、自分で上へ動かしたらその場所を保つ
+  {
+    const P = w.HTMLElement.prototype;
+    const isList = (el) => el.id === 'alertList';
+    const H = { full: 1000, view: 300 };
+    Object.defineProperty(P, 'scrollHeight', { configurable: true, get() { return isList(this) ? H.full : 0; } });
+    Object.defineProperty(P, 'clientHeight', { configurable: true, get() { return isList(this) ? H.view : 0; } });
+    Object.defineProperty(P, 'scrollTop', { configurable: true, get() { return this._st || 0; }, set(v) { this._st = Math.max(0, Math.min(v, isList(this) ? H.full - H.view : 0)); } });
+    try {
+      click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
+      click(w, $(w, '.tab[data-tab="alert"]'), 'tab alert'); await sleep(400);
+      const ts = $$(w, '[data-alertrow]').map((r) => w.CM.alerts.find((a) => a.id === r.dataset.alertrow).at);
+      check(ts.length > 1 && ts.every((t, i) => i === 0 || ts[i - 1] <= t), 'アラートの一覧は上が古く、下が新しい');
+      check($(w, '#alertList').scrollTop === 700, 'アラートタブを開くと、一覧は一番下(最新)にある: ' + $(w, '#alertList').scrollTop);
+      await w.CMUI.render(); await sleep(200);
+      check($(w, '#alertList').scrollTop === 700, '描き直しても一番下のまま');
+      H.full = 1200; await w.CMUI.render(); await sleep(200);
+      check($(w, '#alertList').scrollTop === 900, 'アラートが増えても一番下に付いていく');
+      const lst = $(w, '#alertList'); lst.scrollTop = 120; lst.dispatchEvent(new w.Event('scroll')); await sleep(20);
+      await w.CMUI.render(); await sleep(200);
+      check($(w, '#alertList').scrollTop === 120, '自分で上へ動かしたら、描き直してもその場所を保つ');
+      const l2 = $(w, '#alertList'); l2.scrollTop = 5000; l2.dispatchEvent(new w.Event('scroll')); await sleep(20);
+      await w.CMUI.render(); await sleep(200);
+      check($(w, '#alertList').scrollTop === 900, '一番下へ戻すと、また付いていく');
+      click(w, $(w, '[data-alertrow]'), 'いちばん上(古い)の行'); await sleep(400);
+      check($(w, '#alertList').scrollTop === 900 && $(w, '[data-alertrow].sel'), '行を選んでも一覧の位置は動かない');
+    } finally {
+      delete P.scrollHeight; delete P.clientHeight; delete P.scrollTop;
+    }
+  }
   // カメラの編集: 枠を描く
   click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
   click(w, $(w, '#editCam'), '編集'); await sleep(400);
