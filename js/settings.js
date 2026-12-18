@@ -11,18 +11,39 @@
   // 前の版にあったアラートの種類。古い記録を表示するときだけ使う
   const OLD_ALERT_NAMES = { baseline: '基準画像との違い', region: '指定範囲の変化', fail: '取得失敗' };
 
-  /* 監視範囲ごとに、どの変わり方でアラームを出すか。既定は両方(前の版と同じ) */
+  /* 監視範囲ごとに、どの変わり方でアラームを出すか。7つから1つだけ選ぶ。既定は両方(前の版と同じ)。
+     点滅の4つ(点灯→点滅など)を選んだ範囲だけ点滅を見る。選んだもの以外の変わり方はアラームにしない */
   const LED_ALERT_WAYS = [
-    { id: 'both', name: '両方' },
-    { id: 'on', name: '消灯→点灯' },
+    { id: 'both', name: '両方(消灯→点灯・点灯→消灯)' },
     { id: 'off', name: '点灯→消灯' },
+    { id: 'on', name: '消灯→点灯' },
+    { id: 'onBlink', name: '点灯→点滅' },
+    { id: 'offBlink', name: '消灯→点滅' },
+    { id: 'blinkOn', name: '点滅→点灯' },
+    { id: 'blinkOff', name: '点滅→消灯' },
   ];
-  function cleanAlertOn(v) { return v === 'on' || v === 'off' ? v : 'both'; }
-  /* この監視範囲で、from から to への変化がアラームになるか(to が true なら点灯した) */
+  const BLINK_WAYS = ['onBlink', 'offBlink', 'blinkOn', 'blinkOff'];
+  function cleanAlertOn(v) { return LED_ALERT_WAYS.some((x) => x.id === v) ? v : 'both'; }
+  /* この監視範囲で、from から to への点灯・消灯の変化がアラームになるか(to が true なら点灯した) */
   function ledAlerts(l, from, to) {
     if (from === to) return false;
     const w = cleanAlertOn(l && l.alertOn);
-    return w === 'both' || (w === 'on' ? to === true : to === false);
+    return w === 'both' || (w === 'on' && to === true) || (w === 'off' && to === false);
+  }
+  /* この監視範囲で点滅を見るか(点滅の4つのどれかを選んだ時だけ) */
+  function watchesBlink(l) { return BLINK_WAYS.indexOf(cleanAlertOn(l && l.alertOn)) >= 0; }
+  /* 点滅の始まり(b.from = 点滅の前の点灯・消灯)・終わり(b.end、b.on = 終わった時の点灯・消灯)がアラームになるか */
+  function blinkAlerts(l, b) {
+    const w = cleanAlertOn(l && l.alertOn);
+    if (b.end) return (w === 'blinkOn' && b.on === true) || (w === 'blinkOff' && b.on === false);
+    return (w === 'onBlink' && b.from === true) || (w === 'offBlink' && b.from === false);
+  }
+  /* 前の版の設定(アラーム欄+「点滅」「終わりも」の印)を7つの1つに移す。
+     点滅の印がなければそのまま。印があれば、消灯→点灯を選んでいた範囲は「消灯→点滅」、ほかは「点灯→点滅」 */
+  function migrateAlertOn(l) {
+    const w = cleanAlertOn(l && l.alertOn);
+    if (!(l && l.blink === true) || BLINK_WAYS.indexOf(w) >= 0) return w;
+    return w === 'on' ? 'offBlink' : 'onBlink';
   }
   function alertOnText(v) { return (LED_ALERT_WAYS.find((x) => x.id === cleanAlertOn(v)) || LED_ALERT_WAYS[0]).name; }
 
@@ -77,7 +98,7 @@
     return {
       change: { on: false, sens: sens },
       led: { on: true },
-      blink: { on: true }, // 点滅を見るのは、監視範囲で「点滅」を選んだ所だけ
+      blink: { on: true }, // 点滅を見るのは、監視範囲のアラームで点滅の4つのどれかを選んだ所だけ
     };
   }
 
@@ -156,8 +177,6 @@
       ev: 0,
       ct: 1,
       alertOn: 'both',
-      blink: false,
-      blinkEnd: true, // 点滅が終わった時も知らせる(点滅を見る時だけ)
     };
   }
 
@@ -176,9 +195,7 @@
       threshold: Math.min(255, Math.max(0, th)),
       ev: cleanEv(l && l.ev),
       ct: cleanCt(l && l.ct),
-      alertOn: cleanAlertOn(l && l.alertOn),
-      blink: !!(l && l.blink),
-      blinkEnd: !(l && l.blinkEnd === false),
+      alertOn: migrateAlertOn(l),
     };
   }
 
@@ -221,7 +238,7 @@
     return arr.length ? arr : fallback;
   }
 
-  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_ALERT_WAYS, cleanAlertOn, ledAlerts, alertOnText, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, LED_CT_MIN, LED_CT_MAX, cleanCt, ctText, lightFn, lightCss, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
+  const api = { OLD_ALERT_NAMES, NOTIFY_WAYS, defaultCameraNotify, cleanCameraNotify, ALERT_TYPES, LED_ALERT_WAYS, BLINK_WAYS, cleanAlertOn, ledAlerts, watchesBlink, blinkAlerts, migrateAlertOn, alertOnText, LED_DEFAULT_THRESHOLD, LED_EV_MIN, LED_EV_MAX, cleanEv, applyEv, evText, LED_CT_MIN, LED_CT_MAX, cleanCt, ctText, lightFn, lightCss, nextLedName, newLed, cleanLed, defaultSettings, defaultNumbers, defaultCameraAlerts, newCamera, normalize, listNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CMSettings = api;
 })(typeof window !== 'undefined' ? window : globalThis);

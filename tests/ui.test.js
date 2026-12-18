@@ -914,7 +914,7 @@ async function ledRun() {
   check(!$(w, '[data-fe="sel"]') && !$(w, '[data-fe="del"]') && !$(w, '[data-fe-del="0"]'), '「選んだ監視範囲へ」「選んだ監視範囲を消す」と行の削除ボタンはない');
   check(!/位置と大きさ/.test(text(w, '.fe-tbl thead')), '監視範囲一覧に「位置と大きさ(画素)」の列はない');
   check(/アラーム/.test(text(w, '.fe-tbl thead')) && $$(w, '.fe-tbl select[data-fe-way]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとにアラームの変わり方を選べる');
-  check($$(w, '.fe-tbl input[data-fe-blink]').length === $$(w, '.fe-tbl tbody tr').length && $$(w, '.fe-tbl input[data-fe-blinkend]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとに「点滅」「終わりも」を選べる');
+  check(!$(w, '.fe-tbl input[type="checkbox"]') && $(w, '.fe-tbl select[data-fe-way]').options.length === 7 && Array.from($(w, '.fe-tbl select[data-fe-way]').options).map((o) => o.textContent).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', '監視範囲の確認の画面のアラームも7つから1つ選ぶ(点滅・終わりもの印はない)');
   rightClick(w, $(w, 'tr[data-fe-row="0"]'), '一覧の1行目'); await sleep(50);
   check(/大きく出す/.test(text(w, '#ctxRoot')) && /を消す/.test(text(w, '#ctxRoot')), '一覧を右クリックすると「大きく出す」「消す」が出る');
   ctxPick(w, /を消す/, '消す'); await sleep(50);
@@ -1061,24 +1061,20 @@ async function ledRun() {
   }
   {
     const sel = $(w, '#ledTable select[data-led-way="0"]');
-    check(!!sel && /アラーム/.test(text(w, '#ledTable thead')) && sel.value === 'both' && Array.from(sel.options).map((o) => o.textContent).join('/') === '両方/消灯→点灯/点灯→消灯', 'カメラの編集の監視範囲に「アラーム」の欄があり、両方・消灯→点灯・点灯→消灯から選べる(初めは両方)');
+    check(!!sel && /アラーム/.test(text(w, '#ledTable thead')) && sel.value === 'both' && Array.from(sel.options).map((o) => o.textContent).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', 'カメラの編集の監視範囲に「アラーム」の欄があり、7つから1つ選べる(初めは両方)');
     if (sel) change(w, sel, 'off', 'アラームを点灯→消灯にする');
     await sleep(100);
   }
   {
-    const ck = $(w, '#ledTable input[data-led-blink="1"]');
-    check(!!ck && !ck.checked && $$(w, '#ledTable input[data-led-blink]').length === 3 && /点滅/.test(text(w, '#ledTable')), 'カメラの編集の監視範囲ごとに「点滅」の印がある(初めは外れている)');
-    if (ck) change(w, ck, true, '2つ目の監視範囲で点滅を見る');
-    const ek = $(w, '#ledTable input[data-led-blinkend="1"]');
-    check(!!ek && ek.checked && $$(w, '#ledTable input[data-led-blinkend]').length === 3 && /終わりも/.test(text(w, '#ledTable')), '「終わりも」の印も範囲ごとにある(初めは付いている)');
-    if (ek) change(w, ek, false, '2つ目の監視範囲で点滅の終わりは知らせない');
+    check(!$(w, '#ledTable input[type="checkbox"]') && !/終わりも/.test(text(w, '#ledTable')), 'カメラの編集の監視範囲に「点滅」「終わりも」の印はない');
+    const s1 = $(w, '#ledTable select[data-led-way="1"]');
+    if (s1) change(w, s1, 'onBlink', '2つ目の監視範囲のアラームを点灯→点滅にする');
     await sleep(100);
   }
   click(w, $(w, '#cSave'), '保存'); await sleep(400);
   check(w.CM.camera('demo_cam5').leds.length === 3, '保存すると枠が残る');
-  check(w.CM.camera('demo_cam5').leds[0].alertOn === 'off' && w.CM.camera('demo_cam5').leds[1].alertOn === 'both', '選んだアラームの変わり方が監視範囲ごとに保存される');
-  check(w.CM.camera('demo_cam5').leds[1].blink === true && w.CM.camera('demo_cam5').leds[0].blink === false, '「点滅」の印も監視範囲ごとに保存される');
-  check(w.CM.camera('demo_cam5').leds[1].blinkEnd === false && w.CM.camera('demo_cam5').leds[0].blinkEnd === true, '「終わりも」の印も監視範囲ごとに保存される');
+  check(w.CM.camera('demo_cam5').leds[0].alertOn === 'off' && w.CM.camera('demo_cam5').leds[1].alertOn === 'onBlink' && w.CM.camera('demo_cam5').leds[2].alertOn === 'both', '選んだアラームの変わり方が監視範囲ごとに保存される');
+  check(w.CM.camera('demo_cam5').leds.every((l) => !('blink' in l) && !('blinkEnd' in l)), '前の「点滅」「終わりも」の印は設定に残らない');
   // 知らせ方(一括とカメラごと)
   const N = w.CM.notifyWays;
   check(N(w.CM.camera('demo_cam1')).screen === true, 'ふだんは一括の設定で知らせる');
@@ -1195,6 +1191,7 @@ async function importLedRun() {
       check(sw[0].result === 'ok' && !sw[0].ledChanges && w.CM.alerts.length === ac0, '消えた記録は正常に戻り、アラートも増えない');
       const offs = await rerun('off');
       check(offs.length === 1 && offs[0].id === sw[0].id && offs[0].ledChanges[0].from === true && offs[0].ledChanges[0].to === false, '「点灯→消灯」にすると、消えた写真がアラートありになる');
+      check((await rerun('onBlink')).length === 0, '点滅の4つ(ここでは点灯→点滅)を選ぶと、ふつうの点灯・消灯の変化はアラームにしない');
       check((await rerun('both')).length === 1, '「両方」に戻すと、前と同じ結果');
       // 定期の確認・取り込み・検査し直しは同じ CM.ledChangesOf で判断する
       const cur = [{ id: 'a', name: 'A', on: false }, { id: 'b', name: 'B', on: true }];
@@ -1204,35 +1201,45 @@ async function importLedRun() {
       check(w.CM.ledChangesOf(cur, null, []).length === 0 && w.CM.ledChangesOf(cur, prevMap, []).length === 2, '比べる相手がなければ変化なし、設定がなければ両方');
     }
     {
-      // 点滅: 「点滅」を選んだ監視範囲が、直近N枚でM回以上入れ替わったら点滅のアラームを1件。点滅中は入れ替わりごとのアラームを出さない
+      // 点滅: アラームで点滅の4つを選んだ監視範囲だけ、直近N枚でM回以上入れ替わったら点滅。選んだ変わり方の時だけアラームを1件
       const S = w.CMSettings;
+      const R0 = { x: 0, y: 0, w: 0.1, h: 0.1 };
       check(S.ALERT_TYPES.some((t) => t.id === 'blink' && t.name === '監視範囲の点滅') && S.defaultNumbers().blinkPhotos === 6 && S.defaultNumbers().blinkSwaps === 4, '点滅のアラームがあり、初めは直近6枚で4回');
-      check(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).blink === false && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).blink === false && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 }, blink: true }).blink === true, '点滅は初めは見ない。選ぶと設定に残る');
+      check(S.LED_ALERT_WAYS.length === 7 && S.LED_ALERT_WAYS.map((x) => x.name).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', 'アラームの変わり方は7つ');
+      check(S.newLed([], R0).alertOn === 'both' && !('blink' in S.newLed([], R0)) && !('blinkEnd' in S.cleanLed({ rect: R0, blinkEnd: false })), '新しい範囲は「両方」、点滅・終わりもの印は持たない');
+      check(S.cleanLed({ rect: R0, blink: true }).alertOn === 'onBlink' && S.cleanLed({ rect: R0, blink: true, alertOn: 'off' }).alertOn === 'onBlink' && S.cleanLed({ rect: R0, blink: true, alertOn: 'on' }).alertOn === 'offBlink', '前の版で「点滅」に印があった範囲は、消灯→点灯なら「消灯→点滅」、ほかは「点灯→点滅」に移る');
+      check(S.cleanLed({ rect: R0, blink: false, alertOn: 'on' }).alertOn === 'on' && S.cleanLed({ rect: R0, alertOn: 'blinkOff' }).alertOn === 'blinkOff' && S.cleanLed({ rect: R0, alertOn: 'xx' }).alertOn === 'both', '印がなければそのまま。新しい値は残り、知らない値は「両方」');
+      check(!S.ledAlerts({ alertOn: 'onBlink' }, true, false) && !S.ledAlerts({ alertOn: 'blinkOn' }, false, true) && S.watchesBlink({ alertOn: 'blinkOff' }) && !S.watchesBlink({ alertOn: 'both' }), '点滅の4つでは点灯・消灯の変化はアラームにせず点滅を見る。「両方」は点滅を見ない');
       check(S.normalize({ cameras: [{ id: 'x', leds: [] }] }).cameras[0].alerts.blink.on === true, '前の版のカメラにも点滅のアラームが入る');
       {
-        const st = {};
-        const L = [{ id: 'a', blink: true }, { id: 'b' }];
         const seq = [true, true, false, true, false, true, false];
-        const out = seq.map((on) => w.CM.blinkStep(st, [{ id: 'a', name: 'A', on: on }, { id: 'b', name: 'B', on: !on }], L));
-        check(out.findIndex((o) => o.started.length) === 5 && out.filter((o) => o.started.length).length === 1 && out[5].started[0].swaps === 4, '直近6枚で4回入れ替わった写真で点滅が始まり、知らせは1回だけ');
-        check(out.every((o) => o.blinking.indexOf('b') < 0) && out[6].blinking[0] === 'a', '点滅を選んでいない範囲は点滅にしない。点滅中は点滅のまま');
-        const steady = [false, false, false, false, false, false].map((on) => w.CM.blinkStep(st, [{ id: 'a', name: 'A', on: on }], L));
-        check(steady[3].blinking.length === 1 && steady[4].blinking.length === 0, '直近6枚で1回も入れ替わらなくなったら点滅は終わる');
-        check(steady[4].ended.length === 1 && steady[4].ended[0].end === true && steady[4].ended[0].on === false && steady.filter((o) => o.ended.length).length === 1, '点滅が終わった写真で、その時の状態(消灯)を1回だけ返す');
-        check(/点滅が終わり、今は消灯/.test(w.CM.blinkText(steady[4].ended)) && /点滅が終わり、今は点灯/.test(w.CM.blinkText([{ name: 'A', end: true, on: true }])), '点滅の終わりの文に点灯・消灯が入る');
-        const st2 = {};
-        const L2 = [{ id: 'a', blink: true, blinkEnd: false }];
-        const o2 = seq.concat([false, false, false, false, false, false]).map((on) => w.CM.blinkStep(st2, [{ id: 'a', name: 'A', on: on }], L2));
-        check(o2.some((o) => o.started.length) && !o2.some((o) => o.ended.length) && o2[o2.length - 1].blinking.length === 0, '「終わりも」を外すと、点滅は終わるが知らせない');
-      }
-      check(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).blinkEnd === true && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }).blinkEnd === true && S.cleanLed({ rect: { x: 0, y: 0, w: 0.1, h: 0.1 }, blinkEnd: false }).blinkEnd === false, '「終わりも」は初めは付いている。外すと設定に残る');
-      {
+        const steadyOff = [false, false, false, false, false, false];
+        const runWay = (way, list) => {
+          const st = {};
+          const L = [{ id: 'a', alertOn: way }, { id: 'b' }];
+          return list.map((on) => w.CM.blinkStep(st, [{ id: 'a', name: 'A', on: on }, { id: 'b', name: 'B', on: !on }], L));
+        };
+        const ob = runWay('onBlink', seq.concat(steadyOff));
+        check(ob.findIndex((o) => o.started.length) === 5 && ob.filter((o) => o.started.length).length === 1 && ob[5].started[0].swaps === 4 && ob[5].started[0].from === true, '「点灯→点滅」: 点灯が続いた後、直近6枚で4回入れ替わった写真で1回だけ(前は点灯)');
+        check(ob.every((o) => o.blinking.indexOf('b') < 0) && ob[6].blinking[0] === 'a' && !ob.some((o) => o.ended.length), '「両方」の範囲は点滅にしない。点滅の終わりは「点灯→点滅」では知らせない');
+        check(ob[10].blinking.length === 1 && ob[11].blinking.length === 0, '直近6枚で1回も入れ替わらなくなったら点滅は終わる');
+        const fb = runWay('offBlink', seq);
+        check(!fb.some((o) => o.started.length) && fb[6].blinking[0] === 'a', '「消灯→点滅」では、点灯から始まった点滅は知らせない(点滅中の印は付く)');
+        const fb2 = runWay('offBlink', seq.map((x) => !x));
+        check(fb2.findIndex((o) => o.started.length) === 5 && fb2[5].started[0].from === false, '「消灯→点滅」: 消灯が続いた後の点滅を1回知らせる');
+        const bf = runWay('blinkOff', seq.concat(steadyOff));
+        check(!bf.some((o) => o.started.length) && bf.filter((o) => o.ended.length).length === 1 && bf[11].ended[0].end === true && bf[11].ended[0].on === false, '「点滅→消灯」: 点滅が終わって消灯になった写真で1回だけ');
+        const bo = runWay('blinkOn', seq.concat(steadyOff));
+        check(!bo.some((o) => o.started.length || o.ended.length), '「点滅→点灯」では、消灯で終わった点滅は知らせない');
+        check(/点滅が終わり、今は消灯/.test(w.CM.blinkText(bf[11].ended)) && /A: 点灯から点滅\(直近6枚で4回入れ替わり\)/.test(w.CM.blinkText(ob[5].started)) && /A: 消灯から点滅/.test(w.CM.blinkText(fb2[5].started)), '点滅の文に、前の状態・終わった時の状態が入る');
       }
       const ord = fl.map((f) => f.name);
-      const runPattern = async (pattern, nums, end) => {
+      const clearBlink = () => { for (let i = w.CM.alerts.length - 1; i >= 0; i--) if (w.CM.alerts[i].cameraId === 'imp_cam' && w.CM.alerts[i].type === 'blink') w.CM.alerts.splice(i, 1); };
+      const runPattern = async (pattern, nums, way) => {
+        clearBlink(); // 前の並びのアラートは残るので、ここで見る分だけにする
         const nx = JSON.parse(JSON.stringify(w.CM.settings));
         const cc = nx.cameras.find((x) => x.id === 'imp_cam');
-        cc.leds[0].blink = true; cc.leds[0].alertOn = 'both'; cc.leds[0].blinkEnd = end !== false;
+        cc.leds[0].alertOn = way;
         Object.assign(nx.numbers, nums);
         await w.CM.applySettings(nx);
         w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? pattern[ord.indexOf(blob.name)] : true }));
@@ -1241,41 +1248,46 @@ async function importLedRun() {
         const recs = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file).sort((a, b) => a.taken - b.taken);
         return recs;
       };
-      const N = (on) => on;
-      const pa = [true, true, false, true, false, true, false, false, false, false].map(N);
-      const ra = await runPattern(pa, { blinkPhotos: 6, blinkSwaps: 4 });
+      const pa = [true, true, false, true, false, true, false, false, false, false];
+      const ra = await runPattern(pa, { blinkPhotos: 6, blinkSwaps: 4 }, 'onBlink');
       const idx = (f) => ra.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
-      check(ra.length === 10 && idx((r) => r.blink) === '5', '直近6枚で4回入れ替わった写真(6枚目)が点滅の記録になる: ' + idx((r) => r.blink));
-      check(idx((r) => r.ledChanges && r.ledChanges.length) === '2,3,4', '点滅になる前の入れ替わりは点灯・消灯の変化、点滅になってからは変化にしない: ' + idx((r) => r.ledChanges && r.ledChanges.length));
-      check(idx((r) => r.leds[0].blink) === '5,6,7,8,9' && ra[5].alertTypes.indexOf('blink') >= 0 && ra[5].result === 'alert' && ra[6].result === 'ok', '点滅中の記録には印が付き、点滅のアラームは始まりの1枚だけ');
+      check(ra.length === 10 && idx((r) => r.blink) === '5', '「点灯→点滅」: 直近6枚で4回入れ替わった写真(6枚目)が点滅の記録になる: ' + idx((r) => r.blink));
+      check(idx((r) => r.ledChanges && r.ledChanges.length) === '' && idx((r) => r.result === 'alert') === '5', 'ふつうの点灯・消灯の変化はアラームにせず、点滅の始まりの1枚だけアラームあり: ' + idx((r) => r.result === 'alert'));
+      check(idx((r) => r.leds[0].blink) === '5,6,7,8,9' && ra[5].alertTypes.indexOf('blink') >= 0, '点滅中の記録には印が付く');
       const bal = w.CM.alerts.filter((a) => a.cameraId === 'imp_cam' && a.type === 'blink');
-      check(bal.length === 1 && bal[0].recordId === ra[5].id && /点滅\(直近6枚で4回入れ替わり\)/.test(w.CM.alertMessage(bal[0])) && bal[0].leds && bal[0].quiet, '点滅のアラートが1件入る(知らせない): ' + (bal[0] ? w.CM.alertMessage(bal[0]) : ''));
-      for (let i = w.CM.alerts.length - 1; i >= 0; i--) if (w.CM.alerts[i].cameraId === 'imp_cam' && w.CM.alerts[i].type === 'blink') w.CM.alerts.splice(i, 1); // 前の並びのアラートは残るので、ここで見る分だけにする
+      check(bal.length === 1 && bal[0].recordId === ra[5].id && /点灯から点滅\(直近6枚で4回入れ替わり\)/.test(w.CM.alertMessage(bal[0])) && bal[0].leds && bal[0].quiet, '点滅のアラートが1件入る(知らせない): ' + (bal[0] ? w.CM.alertMessage(bal[0]) : ''));
+      const rf = await runPattern(pa, { blinkPhotos: 6, blinkSwaps: 4 }, 'offBlink');
+      check(!rf.some((r) => r.blink || r.result === 'alert') && rf[5].leds[0].blink === true, '「消灯→点滅」にすると、点灯から始まった点滅はアラームにしない(点滅中の印は付く)');
+      const rboth = await runPattern(pa, { blinkPhotos: 6, blinkSwaps: 4 }, 'both');
+      const idh = (f) => rboth.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
+      check(!rboth.some((r) => r.blink || r.leds[0].blink) && idh((r) => r.ledChanges && r.ledChanges.length) === '2,3,4,5,6', '「両方」は点滅を見ず、入れ替わりごとに点灯・消灯のアラーム: ' + idh((r) => r.ledChanges && r.ledChanges.length));
       const pb = [true, true, false, true, true, true, true, false, true, true];
-      const rb = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 });
-      const idb = (f) => rb.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
       const isStart = (r) => r.blink && r.blink.some((b) => !b.end);
       const isEnd = (r) => r.blink && r.blink.some((b) => b.end);
-      check(idb(isStart) === '3,8' && idb((r) => r.ledChanges && r.ledChanges.length) === '2,7', '枚数と回数は設定で変わる(3枚で2回): 点滅 ' + idb(isStart) + ' / 変化 ' + idb((r) => r.ledChanges && r.ledChanges.length));
-      check(idb(isEnd) === '5' && rb[5].blink[0].on === true && rb[5].alertTypes.indexOf('blink') >= 0 && rb[5].result === 'alert', '点滅が終わった写真に、終わりの記録(点灯)が付く: ' + idb(isEnd));
-      const eal = w.CM.alerts.filter((a) => a.cameraId === 'imp_cam' && a.type === 'blink' && a.recordId === rb[5].id);
+      const rb = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 }, 'onBlink');
+      const idb = (f) => rb.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
+      check(idb(isStart) === '3,8' && idb(isEnd) === '' && idb((r) => r.leds[0].blink) === '3,4,8,9', '枚数と回数は設定で変わる(3枚で2回): 点滅 ' + idb(isStart) + ' / 点滅中 ' + idb((r) => r.leds[0].blink));
+      const ro = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 }, 'blinkOn');
+      const ido = (f) => ro.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
+      check(ido(isStart) === '' && ido(isEnd) === '5' && ro[5].blink[0].on === true && ro[5].alertTypes.indexOf('blink') >= 0 && ro[5].result === 'alert', '「点滅→点灯」: 点滅が終わって点灯になった写真だけアラームあり: ' + ido(isEnd));
+      const eal = w.CM.alerts.filter((a) => a.cameraId === 'imp_cam' && a.type === 'blink' && a.recordId === ro[5].id);
       check(eal.length === 1 && /点滅が終わり、今は点灯/.test(w.CM.alertMessage(eal[0])), '点滅の終わりのアラートが1件入る: ' + (eal[0] ? w.CM.alertMessage(eal[0]) : ''));
-      const rn = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 }, false);
-      const idn = (f) => rn.map((r, i) => (f(r) ? i : -1)).filter((i) => i >= 0).join(',');
-      check(idn(isStart) === '3,8' && idn(isEnd) === '' && idn((r) => r.leds[0].blink) === '3,4,8,9', '「終わりも」を外すと、点滅の始まりだけ知らせる: 終わり ' + idn(isEnd));
-      check(idb((r) => r.leds[0].blink) === '3,4,8,9', '点滅が終わると、また入れ替わりごとに点灯・消灯のアラーム');
+      const rx = await runPattern(pb, { blinkPhotos: 3, blinkSwaps: 2 }, 'blinkOff');
+      check(!rx.some((r) => r.blink || r.result === 'alert'), '「点滅→消灯」では、点灯で終わった点滅はアラームにしない');
       {
+        clearBlink();
         const nx = JSON.parse(JSON.stringify(w.CM.settings));
-        nx.cameras.find((x) => x.id === 'imp_cam').alerts.blink.on = false;
+        const cc = nx.cameras.find((x) => x.id === 'imp_cam');
+        cc.alerts.blink.on = false; cc.leds[0].alertOn = 'onBlink';
         await w.CM.applySettings(nx);
         w.CM.measureLeds = async (blob, leds) => (await origMeasure(blob, leds)).map((x, i) => Object.assign({}, x, { on: i === 0 ? pb[ord.indexOf(blob.name)] : true }));
         await w.CM.recheck('imp_cam');
         w.CM.measureLeds = origMeasure;
         const rc = [].concat(...Array.from(w.CM.days.keys()).map((d) => w.CM.recordsFor('imp_cam', d))).filter((x) => x.file).sort((a, b) => a.taken - b.taken);
-        check(!rc.some((r) => r.blink || r.leds[0].blink) && rc.filter((r) => r.ledChanges && r.ledChanges.length).length === 4, 'カメラの「監視範囲の点滅」を外すと、点滅は見ずに入れ替わりごとの変化になる');
+        check(!rc.some((r) => r.blink || r.leds[0].blink || (r.ledChanges && r.ledChanges.length)), 'カメラの「監視範囲の点滅」を外すと、点滅を選んだ範囲ではアラームを出さない');
         const back = JSON.parse(JSON.stringify(w.CM.settings));
         const bc = back.cameras.find((x) => x.id === 'imp_cam');
-        bc.alerts.blink.on = true; bc.leds[0].blink = false;
+        bc.alerts.blink.on = true; bc.leds[0].alertOn = 'both';
         Object.assign(back.numbers, { blinkPhotos: 6, blinkSwaps: 4 });
         await w.CM.applySettings(back);
         w.CM.measureLeds = stubMeasure;
@@ -2373,7 +2385,7 @@ async function statsRun() {
       { id: 'r1', cameraId: cam.id, taken: base + 1 * H, file: 'p1.jpg', result: 'ok', alertTypes: [], leds: L(false, false) },
       { id: 'r2', cameraId: cam.id, taken: base + 2 * H, file: 'p2.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', from: false, to: true }], leds: L(true, false) },
       { id: 'r3', cameraId: cam.id, taken: base + 2 * H + 60000, file: 'p3.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', from: true, to: false }, { id: 'b', from: false, to: true }], leds: L(false, true) },
-      { id: 'r4', cameraId: cam.id, taken: base + 9 * H, file: 'p4.jpg', result: 'alert', alertTypes: ['blink'], blink: [{ id: 'a', name: '運転', swaps: 4, photos: 6 }], leds: L(true, true) },
+      { id: 'r4', cameraId: cam.id, taken: base + 9 * H, file: 'p4.jpg', result: 'alert', alertTypes: ['blink'], blink: [{ id: 'a', name: '運転', swaps: 4, photos: 6, from: true }], leds: L(true, true) },
       { id: 'r5', cameraId: cam.id, taken: base + 10 * H, file: 'p5.jpg', result: 'alert', alertTypes: ['blink'], blink: [{ id: 'a', name: '運転', end: true, on: true }], leds: L(true, null) },
       { id: 'r6', cameraId: cam.id, taken: base + 11 * H, file: null, result: 'fail', alertTypes: [] }, // 写真のない前の版の記録は数えない
       { id: 'r7', cameraId: cam.id, taken: base - 1 * H, file: 'p0.jpg', result: 'alert', alertTypes: ['led'], ledChanges: [{ id: 'a', to: true }], leds: L(true, false) }, // 前の日
@@ -2394,7 +2406,7 @@ async function statsRun() {
     const a = st.areas.find((x) => x.id === 'a'), b = st.areas.find((x) => x.id === 'b');
     check(a.alertPhotos === 4 && Math.abs(a.rate - 0.8) < 1e-9 && b.alertPhotos === 1 && Math.abs(b.rate - 0.2) < 1e-9, '監視範囲ごとのアラート率: 運転 4枚、異常 1枚');
     check(a.measured === 5 && a.onPhotos === 3 && b.measured === 4 && b.onPhotos === 2, '点灯している割合: 運転 5枚中3枚、異常 4枚中2枚(測れなかった写真は数えない)');
-    check(st.kinds.offOn === 2 && st.kinds.onOff === 1 && st.kinds.blinkStart === 1 && st.kinds.blinkEnd === 1, '変わり方の内訳: 消灯→点灯2、点灯→消灯1、点滅の始まり1、終わり1');
+    check(st.kinds.offOn === 2 && st.kinds.onOff === 1 && st.kinds.onBlink === 1 && st.kinds.blinkOn === 1 && st.kinds.offBlink === 0 && st.kinds.blinkOff === 0 && st.kinds.blinkStart === 0, '変わり方の内訳はアラーム欄と同じ分け方: 消灯→点灯2、点灯→消灯1、点灯→点滅1、点滅→点灯1');
     check(st.hours[2] === 2 && st.hours.reduce((x, y) => x + y, 0) === 4, '時間帯ごとの合計');
     const wk = await w.CM.stats(cam.id, 'week', base + 12 * H);
     check(wk.buckets.length === 7 && wk.buckets[0].label === '12/14(月)' && wk.buckets[3].count === 4 && wk.buckets[2].count === 1 && wk.alerts === 5 && wk.photos === 6, '今週は1日ごと(月曜から): ' + wk.buckets.map((x) => x.count).join(','));
@@ -2417,7 +2429,7 @@ async function statsRun() {
     const rows = $$(w, '#statsAreaRate .hbar').map((x) => x.textContent);
     check(rows.length === 2 && /^運転80\.0%\(4枚\)/.test(rows[0]) && /^異常20\.0%\(1枚\)/.test(rows[1]), '監視範囲ごとのアラート率は多い順で%と枚数: ' + rows.join(' | '));
     check(/点灯 60\.0%\(5枚中 3枚\)/.test(text(w, '#statsAreaOn')), '点灯している割合の棒');
-    check(/消灯 → 点灯2回/.test(text(w, '#statsKinds')) && /点灯 → 消灯1回/.test(text(w, '#statsKinds')) && /点滅の始まり1回/.test(text(w, '#statsKinds')) && /点滅の終わり1回/.test(text(w, '#statsKinds')), '変わり方の内訳の棒');
+    check(/消灯 → 点灯2回/.test(text(w, '#statsKinds')) && /点灯 → 消灯1回/.test(text(w, '#statsKinds')) && /点灯 → 点滅1回/.test(text(w, '#statsKinds')) && /消灯 → 点滅0回/.test(text(w, '#statsKinds')) && /点滅 → 点灯1回/.test(text(w, '#statsKinds')) && /点滅 → 消灯0回/.test(text(w, '#statsKinds')) && !/前の版/.test(text(w, '#statsKinds')), '変わり方の内訳の棒は6本(アラーム欄と同じ分け方)');
     check(!$(w, '#statsHours'), '今日は時間帯の図を出さない(1時間ごとの件数と同じになるため)');
     check(!$$(w, '#view canvas, #view svg circle').length, '円グラフは使わない');
     click(w, $(w, '[data-speriod="week"]'), '今週'); await sleep(500);

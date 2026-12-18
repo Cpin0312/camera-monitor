@@ -651,7 +651,8 @@
     const areas = leds.map((l) => ({ id: l.id, name: l.name, alertPhotos: 0, measured: 0, onPhotos: 0 }));
     const byId = {};
     areas.forEach((x) => { byId[x.id] = x; });
-    const kinds = { offOn: 0, onOff: 0, blinkStart: 0, blinkEnd: 0 };
+    // 変わり方の内訳。アラーム欄の7つの分け方と同じ(blinkStart は、点滅の前の状態を残していない前の版の記録だけ)
+    const kinds = { offOn: 0, onOff: 0, onBlink: 0, offBlink: 0, blinkOn: 0, blinkOff: 0, blinkStart: 0 };
     for (const r of photos) {
       const types = r.alertTypes || [];
       const hit = new Set();
@@ -664,7 +665,10 @@
       if (types.indexOf('blink') >= 0) {
         for (const b of r.blink || []) {
           hit.add(b.id);
-          if (b.end) kinds.blinkEnd++; else kinds.blinkStart++;
+          if (b.end) { if (b.on) kinds.blinkOn++; else kinds.blinkOff++; }
+          else if (b.from === true) kinds.onBlink++;
+          else if (b.from === false) kinds.offBlink++;
+          else kinds.blinkStart++;
         }
       }
       hit.forEach((id) => { if (byId[id]) byId[id].alertPhotos++; });
@@ -1012,9 +1016,10 @@
     return cur.filter((x) => prev[x.id] !== undefined && S.ledAlerts(byId[x.id], prev[x.id], x.on))
       .map((x) => ({ id: x.id, name: x.name, from: prev[x.id], to: x.on }));
   };
-  /* 点滅。点滅を見る監視範囲(l.blink)ごとに、直近 blinkPhotos 枚の点灯・消灯の並びを st に覚え、
-     その中で blinkSwaps 回以上入れ替わったら点滅とする(このとき started に入れ、アラートは1件だけ)。
-     点滅中は、その範囲の入れ替わりごとの点灯・消灯のアラートは出さない。直近の枚数の中で1回も入れ替わらなくなったら点滅は終わり。
+  /* 点滅。アラームで点滅の4つ(点灯→点滅・消灯→点滅・点滅→点灯・点滅→消灯)を選んだ監視範囲ごとに、
+     直近 blinkPhotos 枚の点灯・消灯の並びを st に覚え、その中で blinkSwaps 回以上入れ替わったら点滅とする。
+     点滅の前の状態は、入れ替わりが始まる前に続いていた点灯・消灯(st.base)。直近の枚数の中で1回も入れ替わらなくなったら点滅は終わり。
+     started・ended には、その範囲で選んだ変わり方に当たるものだけを入れる(アラームは1件だけ)。blinking は点滅中の範囲すべて。
      定期の確認・取り込み・検査し直すで同じものを使う */
   CM.blinkNums = () => {
     const n = CM.settings.numbers;
@@ -1026,25 +1031,33 @@
     const { photos, swaps } = CM.blinkNums();
     const byId = {};
     (leds || []).forEach((l) => { byId[l.id] = l; });
-    st.hist = st.hist || {}; st.on = st.on || {};
+    st.hist = st.hist || {}; st.on = st.on || {}; st.base = st.base || {};
     const started = [], ended = [], blinking = [];
     for (const x of cur || []) {
       const l = byId[x.id];
-      if (!l || !l.blink) { delete st.hist[x.id]; delete st.on[x.id]; continue; }
+      if (!l || !S.watchesBlink(l)) { delete st.hist[x.id]; delete st.on[x.id]; delete st.base[x.id]; continue; }
       if (x.on == null) { if (st.on[x.id]) blinking.push(x.id); continue; }
       const h = (st.hist[x.id] = (st.hist[x.id] || []).concat([!!x.on]).slice(-photos));
       let n = 0;
       for (let i = 1; i < h.length; i++) if (h[i] !== h[i - 1]) n++;
-      if (!st.on[x.id] && n >= swaps) { st.on[x.id] = true; started.push({ id: x.id, name: x.name, swaps: n, photos: h.length }); }
-      else if (st.on[x.id] && n === 0 && h.length >= photos) {
+      const last = h.length - 1;
+      if (!st.on[x.id] && (h.length === 1 || h[last] === h[last - 1]) && n < swaps) st.base[x.id] = h[last]; // 落ち着いている状態を覚える
+      if (!st.on[x.id] && n >= swaps) {
+        st.on[x.id] = true;
+        const b = { id: x.id, name: x.name, swaps: n, photos: h.length, from: st.base[x.id] !== undefined ? st.base[x.id] : h[0] };
+        if (S.blinkAlerts(l, b)) started.push(b);
+      } else if (st.on[x.id] && n === 0 && h.length >= photos) {
         delete st.on[x.id];
-        if (l.blinkEnd !== false) ended.push({ id: x.id, name: x.name, end: true, on: !!x.on }); // 終わった時の状態も知らせる
+        st.base[x.id] = !!x.on;
+        const b = { id: x.id, name: x.name, end: true, on: !!x.on }; // 終わった時の状態も知らせる
+        if (S.blinkAlerts(l, b)) ended.push(b);
       }
       if (st.on[x.id]) blinking.push(x.id);
     }
     return { started, ended, blinking };
   };
-  CM.blinkText = (list) => (list || []).map((b) => b.end ? b.name + ': 点滅が終わり、今は' + (b.on ? '点灯' : '消灯') : b.name + ': 点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
+  CM.blinkText = (list) => (list || []).map((b) => b.end ? b.name + ': 点滅が終わり、今は' + (b.on ? '点灯' : '消灯')
+    : b.name + ': ' + (b.from === true ? '点灯から' : b.from === false ? '消灯から' : '') + '点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
 
   /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
