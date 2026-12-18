@@ -164,7 +164,7 @@
 
   CM.chooseSharedFolder = async function (handle) {
     const h = handle || await root.showDirectoryPicker({ id: 'cm-shared', mode: 'readwrite' });
-    await CM.notPhotoFolder(h, '設定ファイルの置き場所');
+    await CM.notPhotoFolder(h, 'ツールのフォルダ');
     try { await ST.meta.set('sharedDir', h); } catch (e) { console.warn('ツールのフォルダの場所を覚えられませんでした', e); }
     CM.sharedRoot = h;
     CM.sharedOk = true;
@@ -1031,7 +1031,7 @@
   /* 点滅。アラームで点滅の4つ(点灯→点滅・消灯→点滅・点滅→点灯・点滅→消灯)を選んだ監視範囲ごとに、
      直近 blinkPhotos 枚の点灯・消灯の並びを st に覚え、その中で blinkSwaps 回以上入れ替わったら点滅とする。
      点滅の前の状態は、入れ替わりが始まる前に続いていた点灯・消灯(st.base)。直近の枚数の中で1回も入れ替わらなくなったら点滅は終わり。
-     started・ended には、その範囲で選んだ変わり方に当たるものだけを入れる(アラームは1件だけ)。blinking は点滅中の範囲すべて。
+     started・ended には、その範囲で選んだ変わり方に当たるものだけを入れる(アラートは1件だけ)。blinking は点滅中の範囲すべて。
      定期の確認・取り込み・検査し直すで同じものを使う */
   CM.blinkNums = () => {
     const n = CM.settings.numbers;

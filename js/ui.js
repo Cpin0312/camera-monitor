@@ -187,7 +187,7 @@
     return new Promise((resolve) => {
       const box = $('#dialogRoot');
       box.innerHTML = '<div class="modal-back top"><div class="modal small" role="alertdialog" aria-modal="true" id="pcAskDlg">' +
-        '<p class="dlg-text"><b>' + esc(what) + '</b>の前に、このPCの名前を設定してください。<br>設定しないと先に進めません。一度設定すると、このPCが覚えて、記録に名前といっしょに付きます。</p>' +
+        '<p class="dlg-text"><b>' + esc(what) + '</b>の前に、このPCの名前を設定してください。<br>設定しないと先に進めません(一度設定すると、このPCが覚えます)。</p>' +
         '<div class="row"><label>このPCの名前 <input type="text" id="pcAsk" maxlength="40" placeholder="例: 事務所PC-1" style="width:220px"></label></div>' +
         '<p class="pc-err" id="pcAskErr"></p>' +
         '<div class="acts"><button data-r="0">やめる</button><button data-r="1" class="primary">設定して進む</button></div></div></div>';
@@ -436,7 +436,7 @@
   function areaTableHtml(rows, opts) {
     opts = opts || {};
     const ed = !!opts.edit;
-    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>' + (ed ? '露出・コントラスト' : '露出') + '</th><th>明るさ</th><th>しきい値</th>' + (ed ? '<th>アラーム</th>' : '') + '</tr></thead><tbody>' +
+    return '<table class="list ' + (ed ? 'fe-tbl' : 'area-tbl led-list') + '"><thead><tr><th>名前</th><th>' + (ed ? '露出・コントラスト' : '露出') + '</th><th>明るさ</th><th>しきい値</th>' + (ed ? '<th>アラート</th>' : '') + '</tr></thead><tbody>' +
       rows.map((r, i) => {
         const on = r.on != null ? r.on : r.v == null ? null : r.v > r.th;
         const ev = ed
@@ -456,7 +456,7 @@
   /* 監視範囲のアラーム(どの変わり方で出すか)を選ぶ欄。attr は data-fe-way / data-led-way */
   function alertWaySelect(attr, i, v) {
     const cur = S.cleanAlertOn(v);
-    return '<select ' + attr + '="' + i + '" aria-label="アラームを出す変わり方" title="この監視範囲が、どう変わったらアラームを出すか(選んだもの以外はアラームにしません)。点滅は、直近の写真で点灯・消灯が何回も入れ替わった時です(枚数と回数は設定タブ)">' +
+    return '<select ' + attr + '="' + i + '" aria-label="アラートを出す変わり方" title="どう変わったらアラートを出すか。点滅は、直近の写真で何回も入れ替わった時です(枚数と回数は設定タブ)">' +
       S.LED_ALERT_WAYS.map((w) => '<option value="' + w.id + '"' + (w.id === cur ? ' selected' : '') + '>' + w.name + '</option>').join('') + '</select>';
   }
   /* 記録の監視範囲(leds)と変化(changes)を一覧にする。diffIds があれば、その範囲を「違う」として色を付ける(見比べ) */
@@ -679,9 +679,9 @@
         '<button data-act="notice-close" data-nt="' + esc(nt.id) + '">閉じる</button></div>');
     }
     if (!CM.sharedRoot && !(root.CMDemo && root.CMDemo.active)) {
-      out.push('<div class="banner notice lag" data-notice="tool"><span class="grow"><b>設定ファイルの置き場所(このHTMLがあるフォルダ)がまだ選ばれていません。</b>' +
+      out.push('<div class="banner notice lag" data-notice="tool"><span class="grow"><b>ツールのフォルダ(このHTMLがあるフォルダ)がまだ選ばれていません。</b>' +
         (CM.legacy ? '前の版でこのPCに置いていた設定を表示しています。選ぶと、この設定で設定ファイルを作ります。' : '選ぶまで、設定は保存されません(このページを閉じると消えます)。') +
-        '</span><button class="primary" data-act="shared-choose">このHTMLがあるフォルダを選ぶ</button></div>');
+        '</span><button class="primary" data-act="shared-choose">ツールのフォルダを選ぶ</button></div>');
     }
     if (CM.sharedRoot && !CM.needSharedPermission) {
       const sh = CM.shared;
@@ -699,7 +699,7 @@
       } else if (CM.sharedDiffers() && !sh.writeError && !sh.conflict) {
         const key = JSON.stringify(CM.settings).length + ':' + (sh.fileTime || 0);
         if (ui.diffHidden !== key) {
-          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>画面の設定は、設定ファイルと違います。</b>まだ保存されていない変更です。全員に反映するには、設定ファイルに書き込んでください(書き込めないときは、設定を書き出してツールのフォルダの ' + CM.SHARED_FILE + ' と差し替えます)。設定ファイルが変わると、ほかのPCの設定もそれに合わせます。</span>' +
+          out.push('<div class="banner notice lag" data-notice="shared"><span class="grow"><b>画面の設定は、設定ファイルと違います。</b>全員に反映するには、設定ファイルに書き込んでください(書き込めない時は、設定を書き出してツールのフォルダの ' + CM.SHARED_FILE + ' と差し替えます)。</span>' +
             '<button class="primary" data-act="shared-write">設定ファイルに書き込む</button><button data-act="shared-export">設定を書き出す</button><button data-act="shared-revert">設定ファイルの内容に戻す</button><button data-act="shared-hide" data-key="' + esc(key) + '">閉じる</button></div>');
         }
       }
@@ -1160,9 +1160,9 @@
       '<h3 style="font-size:16px;color:var(--text)">はじめに設定します</h3>' +
       '<ol style="line-height:2.2;padding-left:20px">' +
       '<li>' + (CM.setupDoneAt() ? '✓ ' : '') + 'このPCの<b>初期設定</b>をする(PCの名前、記録の保存先とフォルダ作りなど) <button' + (CM.setupDoneAt() ? '' : ' class="primary"') + ' data-act="setup">初期設定を' + (CM.setupDoneAt() ? '開く' : '始める') + '</button></li>' +
-      '<li><b>「＋ カメラを追加」</b>(設定タブにもあります)で、カメラごとに写真が入っているフォルダを選ぶ。フォルダ名もファイル名も何でも構いません。中のいちばん新しい写真を使います <button class="primary" data-act="addcam">＋ カメラを追加</button></li>' +
+      '<li><b>「＋ カメラを追加」</b>(設定タブにもあります)で、カメラごとに写真が入っているフォルダを選ぶ。中のいちばん新しい写真を使います <button class="primary" data-act="addcam">＋ カメラを追加</button></li>' +
       '</ol>' +
-      '<p class="muted">写真は元のフォルダを読むだけで、コピーも削除もしません。記録はこのパソコンの中(ブラウザの中か、設定で選んだフォルダ)に残ります。</p>' +
+      '<p class="muted">写真は読むだけで、コピーも削除もしません。記録はこのPCの中に残ります。</p>' +
       '<p class="muted">このページを閉じている間は取得しません。監視する間は開いたままにしてください。</p>' +
       '<p class="muted">どんな画面か先に見たいときは <a href="?demo">デモで試す</a>(作り物の写真で動きます)。</p></div>';
   }
@@ -1631,9 +1631,9 @@
       '<label>記録の保存先</label><div class="row"><span>' + esc(CM.backend ? CM.backend.label : '未接続') + '</span>' +
       '<button data-act="store-browser"' + (CM.backendKind === 'browser' ? ' disabled' : '') + '>ブラウザの中にする</button>' +
       '<button data-act="store-folder">フォルダを選ぶ</button></div>' +
-      '<div class="full muted">記録は操作しているパソコンの中にだけ書きます。ツールのフォルダや社内の共有フォルダは選ばないでください。保存先を変えると、今の記録を新しい保存先へ写します。</div>' +
+      '<div class="full muted">記録はこのPCの中にだけ書きます(ツールのフォルダや共有フォルダは選ばないでください)。保存先を変えると、今の記録を新しい保存先へ写します。</div>' +
       '<label>このPCの名前</label><div class="row"><input type="text" id="pcNameSet" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:220px"><button data-act="pc-save">このPCに覚えさせる</button></div>' +
-      '<div class="full muted">対応の記録に、名前といっしょに付きます。ブラウザはパソコンの名前を読み取れないので、PCごとに一度だけ入れてもらい、このPCのブラウザが覚えます。名前は対応を記録するたびに入れます。どちらも自己申告なので、なりすましは防げません。</div>' +
+      '<div class="full muted">対応の記録に付きます。ブラウザはPCの名前を読めないので、PCごとに一度入れると、このPCが覚えます。自己申告なので、なりすましは防げません。</div>' +
       '</div></div>' +
       // エリア
       '<div class="panel"><h3>エリア</h3>' +
@@ -1650,7 +1650,7 @@
       // 知らせ方
       '<div class="panel"><h3>知らせ方(一括)</h3><div class="form">' +
       '<label class="full"><input type="checkbox" data-n="all.on"' + (nt.all.on ? ' checked' : '') + '> <b>アラートが出たら知らせる</b></label>' +
-      '<div class="full muted">下で選んだ方法で、すべてのカメラのアラートを知らせます。カメラごとに「知らせない」「このカメラだけ方法を選ぶ」にもできます(カメラの編集で変えます)。カメラごとの設定があれば、そちらが優先です。知らせなくても、アラートは一覧と履歴に残ります。</div>' +
+      '<div class="full muted">下の方法で、全カメラのアラートを知らせます。カメラの編集で、カメラごとに変えることもできます(そちらが優先)。知らせなくても、アラートは一覧と履歴に残ります。</div>' +
       '<label><input type="checkbox" data-n="screen.on"' + (nt.screen.on ? ' checked' : '') + '> 画面</label><div class="row"><select data-n="screen.mode"><option value="sticky"' + (nt.screen.mode === 'sticky' ? ' selected' : '') + '>確認を押すまで出し続ける</option><option value="auto"' + (nt.screen.mode === 'auto' ? ' selected' : '') + '>数秒で消える</option></select><button data-test="screen">テスト</button></div>' +
       '<label><input type="checkbox" data-n="sound.on"' + (nt.sound.on ? ' checked' : '') + '> 音</label><div class="row"><select data-n="sound.type"><option value="beep"' + sel(nt.sound.type, 'beep') + '>ピッ</option><option value="chime"' + sel(nt.sound.type, 'chime') + '>チャイム</option><option value="alarm"' + sel(nt.sound.type, 'alarm') + '>警報</option></select>' +
       '<label>大きさ <input type="range" min="0" max="100" data-n="sound.volume" value="' + nt.sound.volume + '"></label><button data-test="sound">テスト</button></div>' +
@@ -1694,13 +1694,13 @@
       sharedPanel() +
       // キャッシュ
       '<div class="panel wide"><h3>このPCのキャッシュ</h3><div class="row"><span id="cacheInfo" class="grow muted">調べています…</span><button data-act="clear-cache">キャッシュを消す</button></div>' +
-      '<div class="muted" style="margin-top:6px">開くたび・数秒ごとの読み直しのたびに全部の写真と記録を読み直さないよう、記録した写真の一覧と写真の更新日時をこのPCのブラウザに覚えています。写真のフォルダには何も書きません。消しても記録は消えず、次の確認で作り直します。名前が同じで中身だけ替わった写真は、「今すぐ取得」かキャッシュを消すと見つけます。<br>写真は、元の写真が読めるときはいつも元の写真を表示します。元の写真がフォルダから消された・このPCでフォルダを開けないときだけ、覚えておいた縮めた控えを表示し、写真の下に「控えの写真(画質が落ちます)」と出します。監視範囲を測るときは控えを使いません。</div></div>' +
+      '<div class="muted" style="margin-top:6px">毎回全部を読み直さないよう、写真の一覧と更新日時をこのPCのブラウザに覚えています。消しても記録は消えず、次の確認で作り直します。名前が同じで中身だけ替わった写真は、「今すぐ取得」かキャッシュを消すと見つけます。<br>写真はいつも元の写真を表示します。元の写真が読めない時だけ縮めた控えを出し、「控えの写真(画質が落ちます)」と書きます。監視範囲は控えでは測りません。</div></div>' +
       // 初期化
       '<div class="panel wide"><h3>初期化</h3><div class="row">' +
       '<label><input type="checkbox" id="rsSettings"> 設定(カメラ・エリア・アラートの段階など)</label>' +
       '<label><input type="checkbox" id="rsRecords" checked> 撮影記録とアラート</label>' +
       '<span class="grow"></span><button class="danger" data-act="reset-data">選んだものを初期化する</button></div>' +
-      '<div class="muted" style="margin-top:6px">選んだものを消して最初の状態に戻します。押すと確認が出ます。このPCのキャッシュも消します。元の写真フォルダの写真、カメラの写真のフォルダと記録の保存先の場所、このPCの名前はそのままです。</div></div>' +
+      '<div class="muted" style="margin-top:6px">選んだものを消して最初の状態に戻します(押すと確認が出ます)。このPCのキャッシュも消します。写真、フォルダの場所、このPCの名前はそのままです。</div></div>' +
       '</div>' +
       '<div class="save-bar"><button class="primary" id="saveSettings">保存</button><button id="resetSettings">変更を取り消す</button><span class="muted" id="dirtyNote">' + (ui.draftDirty ? '保存していない変更があります' : '') + '</span></div>';
     showCacheInfo();
@@ -1758,7 +1758,7 @@
     const HELP = {
       change: 'ひとつ前の写真と比べて',
       led: '監視範囲の点灯・消灯が変わったとき(監視範囲は下で描きます)',
-      blink: '「点滅」を選んだ監視範囲が、直近の写真で何回も入れ替わったとき。「終わりも」を選んだ範囲は、点滅が終わった時もその時の点灯・消灯を添えて(枚数と回数は設定タブ)',
+      blink: 'アラートの欄で点滅を含む変わり方を選んだ監視範囲が、点滅し始めた時・点滅が終わった時(直近の写真で何回も入れ替わったら点滅。枚数と回数は設定タブ)',
     };
     const alertRow = (t) => '<label><input type="checkbox" data-al="' + t.id + '"' + (a[t.id].on ? ' checked' : '') + '> ' + t.name + '</label><div>' +
       (t.id === 'led' || t.id === 'blink' ? '<span class="muted">' + HELP[t.id] + '</span>' : '<span class="muted">' + HELP[t.id] + '、</span><input type="number" data-sens="' + t.id + '" value="' + a[t.id].sens + '" min="0.1" max="100" step="0.1" aria-label="感度(%)"> <span class="muted">% 以上が変わったら知らせる(小さいほど敏感)</span>') + '</div>';
@@ -1773,7 +1773,7 @@
       (demo ? '<select id="cDemoDir" aria-label="デモのフォルダ"><option value="">デモのフォルダを選ぶ</option>' + demoDirs.map((d) => '<option value="' + esc(d) + '"' + (cam.folder === d ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select>'
         : '<button class="primary" id="cPickDir">' + ICON.folder + ' ' + (CM.camHasFolder(cam) ? 'フォルダを選び直す' : 'このフォルダを選ぶ') + '</button>') +
       '<button id="cTest">この設定で1枚読む</button></div>' +
-      '<div class="full muted" id="cTestOut">写真が入っているフォルダの絶対パスを入れます(全員で同じ設定になります)。ブラウザはパスからフォルダを開けないので、各PCで一度だけ「このフォルダを選ぶ」でそのフォルダを選びます。選んだフォルダはそのPCが覚えます。ファイル名の決まりはなく、更新日時がいちばん新しい写真(jpg・png・bmp など)を使います。すぐ下に写真がなければ、中のフォルダ(日付ごとのフォルダなど)まで探します。</div>' +
+      '<div class="full muted" id="cTestOut">写真が入っているフォルダの絶対パスです(全員で同じ)。ブラウザはパスからフォルダを開けないので、各PCで一度「このフォルダを選ぶ」で選びます。いちばん新しい写真(jpg・png・bmp など)を使い、すぐ下になければ中のフォルダも探します。</div>' +
       '<label>取得の間隔</label><div><input type="number" id="cInt" value="' + cam.interval + '" min="1" max="1440"> <span class="muted">分ごと(0時からの区切りで取得)</span></div>' +
       '<label>取得</label><label><input type="checkbox" id="cEnabled"' + (cam.enabled ? ' checked' : '') + '> 取得する(外すと一時停止)</label>' +
       '<div class="full"><h3 style="margin:12px 0 6px">アラート</h3></div>' +
@@ -1789,8 +1789,8 @@
       '<label>マスター写真</label><div><div class="row"><span id="cMasterInfo"></span></div>' +
       '<div class="row" style="margin-top:4px"><button id="cMasterShown">表示中の写真にする</button><button id="cMasterFile">ファイルから選ぶ</button><input type="file" id="cMasterInput" accept="image/*" style="display:none"></div>' +
       '<div class="muted">監視範囲はこの写真で描きます。保存すると、ツールのフォルダの master フォルダにカメラ名のファイル名で写します。</div></div>' +
-      '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>' +
-      '「確認」を押すと、マスター写真が大きな画面で開き、拡大しながら数画素の大きさまで描いたり直したりできます。一覧の行を右クリックすると消せます。</div>' +
+      '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です(いくつでも)。明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>' +
+      '「確認」でマスター写真を大きく開き、拡大して描いたり直したりできます。行を右クリックすると消せます。</div>' +
       '<div class="row"><button class="primary" id="cLedEdit">確認</button>' + (isNew ? '' : '<button id="cRecheck">記録を検査し直す</button>') + '<span class="muted" id="cPhotoInfo">写真を読み込んでいます…</span></div>' +
       '<div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
       '</div>' +
@@ -1853,7 +1853,7 @@
           (chOn ? '' : '<div class="chg-note" style="margin-top:4px">いまは「前回からの大きな変化」が外れています。監視範囲を使わないなら、上で選んでください。</div>');
         return;
       }
-      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方・明暗</th><th>露出・コントラスト</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th>アラーム</th></tr></thead><tbody>' +
+      box.innerHTML = '<table class="list led-edit"><thead><tr><th>名前</th><th>見え方・明暗</th><th>露出・コントラスト</th><th>いまの明るさ</th><th>しきい値</th><th>判定</th><th>アラート</th></tr></thead><tbody>' +
         leds.map((l, i) => {
           const n = ledNow(l);
           return '<tr data-led-row="' + i + '" title="右クリックで消せます"><td><input type="text" data-led-name="' + i + '" value="' + esc(l.name) + '" maxlength="40" style="width:110px" aria-label="監視範囲の名前"></td>' +
@@ -1864,9 +1864,9 @@
             '<td data-led-on="' + i + '">' + ledChip(n.on) + '</td>' +
             '<td>' + alertWaySelect('data-led-way', i, l.alertOn) + '</td></tr>';
         }).join('') + '</tbody></table>' +
-        '<div class="muted" style="margin-top:4px">露出を上げると暗い光も明るく測り、下げると明るすぎる所を抑えます。コントラストを上げると、明るい所はより明るく、暗い所はより暗く測ります(1.0 がそのまま)。点灯と消灯の明るさが離れるように露出とコントラストを決め、その間にしきい値を置いてください。写真そのものは変えません。</div>' +
-        '<div class="muted" style="margin-top:4px">「見え方・明暗」の右の小さな絵は、範囲の中でしきい値より明るい所を緑、暗い所を濃い灰色で塗ったものです。判定は今までどおり範囲全体の平均の明るさで決めます。</div>' +
-        '<div class="muted" style="margin-top:4px">アラームは、監視範囲ごとに「両方」「消灯→点灯」「点灯→消灯」から選べます。選んでいない変わり方では、アラートを出しません。「点滅」に印を付けた範囲は、直近の写真で何回も入れ替わったら「点滅」のアラームを1件出し、点滅している間は入れ替わりごとのアラートを出しません(枚数と回数は設定タブ)。保存すると、これまでの記録にも当てるか聞きます。</div>';
+        '<div class="muted" style="margin-top:4px">露出とコントラストで、測る明るさが変わります(1.0 がそのまま。写真は変えません)。点灯と消灯の明るさが離れるように決め、その間にしきい値を置いてください。</div>' +
+        '<div class="muted" style="margin-top:4px">「見え方・明暗」の小さな絵は、しきい値より明るい所を緑、暗い所を濃い灰色で塗ったものです。判定は範囲全体の平均の明るさです。</div>' +
+        '<div class="muted" style="margin-top:4px">「アラート」の欄で、どう変わったらアラートを出すかを選びます。点滅は、直近の写真で何回も入れ替わった時です(枚数と回数は設定タブ)。保存すると、これまでの記録にも当てるか聞きます。</div>';
       leds.forEach(drawMap);
     };
     /* 露出・コントラストをつまみで動かす間は、表を作り直さずに数と見本だけ変える(つまみをつかんだままにする)。kind は ev / ct */
@@ -3105,10 +3105,10 @@
       const kind = CM.backend ? CM.backend.kind : null;
       const cams = CM.settings.cameras.slice().sort((x, y) => x.no - y.no);
       const rows = [
-        row(demo ? true : CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : false, '設定ファイルの置き場所', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : 'まだ選んでいません') + '</span><button data-su="shared"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button></div>' +
+        row(demo ? true : CM.sharedRoot ? (CM.shared.status === 'applied' || CM.shared.status === 'same') : false, 'ツールのフォルダ', '<div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : 'まだ選んでいません') + '</span><button data-su="shared"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'ツールのフォルダを選ぶ') + '</button></div>' +
           (CM.htmlFolderPath() ? '<div>このHTMLの場所: <b>' + esc(CM.htmlFolderPath()) + '</b></div>' : '') +
           (CM.sharedRoot && CM.shared.status === 'missing' ? '<div class="row" style="margin-top:6px"><b>この中に ' + CM.SHARED_FILE + ' がありません。</b><button class="primary" data-su="shared-create">今の設定で作る</button></div>' : '') +
-          '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の置き場所を開けないので、各PCで一度だけこのHTMLがあるフォルダを選んでください(書き込みの許可を聞かれます)。ファイルがなければ、今の画面の設定で作ります。PCの中には設定を置きません。</div>'),
+          '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、ツールのフォルダ(このHTMLがあるフォルダ)の ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の場所を開けないので、各PCで一度だけ選んでください。ファイルがなければ今の設定で作ります。</div>'),
         row(demo || !CM.sharedRoot ? 'opt' : masterDir, 'マスター写真のフォルダ', demo ? '<span class="muted">デモでは作りません。</span>'
           : masterDir ? '<span>ツールのフォルダの中に ' + CM.MASTER_DIR + ' フォルダがあります。カメラごとのマスター写真を置きます。</span>'
             : '<div class="row"><span class="muted">' + (CM.sharedRoot ? 'まだ作れていません(書き込みの許可が要ります)。' : 'ツールのフォルダを選ぶと作ります。') + '</span>' + (CM.sharedRoot ? '<button data-su="master">フォルダを作る</button>' : '') + '</div>'),
@@ -3639,14 +3639,14 @@
                 : CM.sharedDiffers() ? '<b>画面の設定が設定ファイルと違います(まだ保存されていません)</b>' : '設定ファイルと同じです(設定を変えると、このファイルに書きます)';
     return '<div class="panel wide" id="sharedPanel"><h3>設定ファイル(全員で同じ設定を使う)</h3><div class="form">' +
       '<label>ツールのフォルダ</label><div class="row"><span>' + esc(CM.sharedRoot ? CM.sharedRoot.name : '未選択') + '</span>' +
-      '<button data-act="shared-choose"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'このHTMLがあるフォルダを選ぶ') + '</button>' +
+      '<button data-act="shared-choose"' + (CM.sharedRoot ? '' : ' class="primary"') + '>' + ICON.folder + ' ' + (CM.sharedRoot ? '選び直す' : 'ツールのフォルダを選ぶ') + '</button>' +
       (CM.sharedRoot && CM.shared.status === 'missing' ? '<button class="primary" data-act="shared-create">今の設定で作る</button>' : '') +
       (CM.sharedRoot && CM.shared.status !== 'missing' ? '<button data-act="shared-write">設定ファイルに書き込む</button>' : '') +
       (CM.sharedRoot ? '<button data-act="shared-reload">今すぐ読み直す</button><button data-act="shared-revert"' + (sh.settings ? '' : ' disabled') + '>設定ファイルの内容に戻す</button>' : '') + '</div>' +
       (CM.htmlFolderPath() ? '<label>このHTMLの場所</label><div>' + esc(CM.htmlFolderPath()) + '</div>' : '') +
       '<label>状態</label><div>' + st + (sh.readAt ? '<span class="muted">  最後に読んだ時刻 ' + U.fmtDateTime(sh.readAt) + (sh.fileTime ? '、ファイルの更新 ' + U.fmtDateTime(sh.fileTime) : '') + '</span>' : '') + '</div>' +
-      '<div class="full muted">設定は、このHTMLと同じフォルダに置きます(PCの中には置きません)。' + CM.SHARED_FILE + ' に全体の設定とカメラの並び、' + CM.CAM_DIR + ' フォルダにカメラ1台ずつのファイル(カメラのID.json)があり、変えたファイルだけを書きます。前の版の1つのファイルは、読んだときに自動で分けます(分ける前のファイルは ' + CM.SHARED_BACKUP + ' に残ります)。起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読み、どのPCで設定を変えてもここに書くので、全員が同じ設定になります。' +
-      'ブラウザは自分の置き場所を開けないため、各PCで一度だけこのHTMLがあるフォルダを選びます。書く前に読み直し、ほかのPCが先に書き換えていたら上書きせずに知らせます。PC名・操作者名・記録は入りません。</div>' +
+      '<div class="full muted">設定はツールのフォルダに置きます(PCの中には置きません)。' + CM.SHARED_FILE + ' に全体の設定とカメラの並び、' + CM.CAM_DIR + ' フォルダにカメラ1台ずつのファイル(カメラのID.json)があり、変えたファイルだけを書きます。前の版の1つのファイルは、読んだときに自動で分けます(分ける前のファイルは ' + CM.SHARED_BACKUP + ' に残ります)。起動のたびと ' + CM.settings.numbers.sharedReloadSec + ' 秒ごとに読み、どのPCで設定を変えてもここに書くので、全員が同じ設定になります。' +
+      '各PCで一度だけツールのフォルダを選びます。書く前に読み直し、ほかのPCが先に書き換えていたら上書きせずに知らせます。PC名・操作者名・記録は入りません。</div>' +
       '<label>設定を書き出す</label><div class="row"><button data-act="export-settings">設定を書き出す</button>' +
       '<span class="muted">全部の設定(カメラも)を1つにまとめた ' + CM.SHARED_FILE + ' をこのPCに保存します(控えや、書き込めないフォルダに手で置くとき用。置くと、書ける場所ならカメラごとのファイルに分け直します)。</span></div>' +
       '<label>ファイルから読み込む</label><div class="row"><button data-act="import-settings">ファイルから読み込む</button><input type="file" id="importFile" accept=".json,application/json" class="hidden">' +
@@ -3659,7 +3659,7 @@
     const demo = root.CMDemo && root.CMDemo.active;
     const h = demo ? root.CMDemo.sharedRoot : await root.showDirectoryPicker({ id: 'cm-shared', mode: 'readwrite' });
     const here = CM.htmlFolderPath();
-    if (!demo && here && CM.leafDiffers(here, h) && !(await ask('選んだフォルダ「' + h.name + '」は、このHTMLがあるフォルダ「' + CM.pathLeaf(here) + '」と名前が違います。設定ファイルはこのHTMLと同じフォルダに置きます。このフォルダを使いますか。', '使う'))) return false;
+    if (!demo && here && CM.leafDiffers(here, h) && !(await ask('選んだフォルダ「' + h.name + '」は、このHTMLがあるフォルダ「' + CM.pathLeaf(here) + '」と名前が違います。このフォルダをツールのフォルダにしますか。', '使う'))) return false;
     return CM.chooseSharedFolder(h);
   }
 

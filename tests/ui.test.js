@@ -948,7 +948,7 @@ async function ledRun() {
   click(w, $(w, '#cLedEdit'), 'もう一度開く'); await sleep(500);
   check(!$(w, '[data-fe="sel"]') && !$(w, '[data-fe="del"]') && !$(w, '[data-fe-del="0"]'), '「選んだ監視範囲へ」「選んだ監視範囲を消す」と行の削除ボタンはない');
   check(!/位置と大きさ/.test(text(w, '.fe-tbl thead')), '監視範囲一覧に「位置と大きさ(画素)」の列はない');
-  check(/アラーム/.test(text(w, '.fe-tbl thead')) && $$(w, '.fe-tbl select[data-fe-way]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとにアラームの変わり方を選べる');
+  check(/アラート/.test(text(w, '.fe-tbl thead')) && $$(w, '.fe-tbl select[data-fe-way]').length === $$(w, '.fe-tbl tbody tr').length, '監視範囲の確認の画面でも、範囲ごとにアラームの変わり方を選べる');
   check(!$(w, '.fe-tbl input[type="checkbox"]') && $(w, '.fe-tbl select[data-fe-way]').options.length === 7 && Array.from($(w, '.fe-tbl select[data-fe-way]').options).map((o) => o.textContent).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', '監視範囲の確認の画面のアラームも7つから1つ選ぶ(点滅・終わりもの印はない)');
   rightClick(w, $(w, 'tr[data-fe-row="0"]'), '一覧の1行目'); await sleep(50);
   check(/大きく出す/.test(text(w, '#ctxRoot')) && /を消す/.test(text(w, '#ctxRoot')), '一覧を右クリックすると「大きく出す」「消す」が出る');
@@ -1096,7 +1096,7 @@ async function ledRun() {
   }
   {
     const sel = $(w, '#ledTable select[data-led-way="0"]');
-    check(!!sel && /アラーム/.test(text(w, '#ledTable thead')) && sel.value === 'both' && Array.from(sel.options).map((o) => o.textContent).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', 'カメラの編集の監視範囲に「アラーム」の欄があり、7つから1つ選べる(初めは両方)');
+    check(!!sel && /アラート/.test(text(w, '#ledTable thead')) && sel.value === 'both' && Array.from(sel.options).map((o) => o.textContent).join('/') === '両方(消灯→点灯・点灯→消灯)/点灯→消灯/消灯→点灯/点灯→点滅/消灯→点滅/点滅→点灯/点滅→消灯', 'カメラの編集の監視範囲に「アラーム」の欄があり、7つから1つ選べる(初めは両方)');
     if (sel) change(w, sel, 'off', 'アラームを点灯→消灯にする');
     await sleep(100);
   }
@@ -1399,7 +1399,7 @@ async function firstRun() {
   click(w, $(w, '[data-su="pc"]'), 'PCの名前'); await sleep(300);
   check(w.CM.pc === '検証PC-9', '初期設定でPCの名前を覚える');
   check(/作るフォルダはありません/.test(text(w, '.su-list')), 'ブラウザの中なら作るフォルダはない');
-  check($$(w, '.su-list td.st.todo').length === 1 && /このHTMLがあるフォルダを選ぶ/.test(text(w, '.su-list')), '設定ファイルの置き場所(このHTMLがあるフォルダ)はまだ: ' + $$(w, '.su-list td.st.todo').length);
+  check($$(w, '.su-list td.st.todo').length === 1 && /ツールのフォルダを選ぶ/.test(text(w, '.su-list')), '設定ファイルの置き場所(このHTMLがあるフォルダ)はまだ: ' + $$(w, '.su-list td.st.todo').length);
   click(w, $(w, '[data-su="shared"]'), 'このHTMLがあるフォルダを選ぶ'); await sleep(800);
   check(!!w.__tool.text(w.CM.SHARED_FILE), '選ぶと、そのフォルダに設定ファイルができる');
   check($$(w, '.su-list td.st.todo').length === 0, 'すべて済みになる: ' + $$(w, '.su-list td.st.todo').length);
@@ -1664,7 +1664,7 @@ async function sharedRun() {
   check(ex.indexOf('テストPC') < 0 && ex.indexOf('テスト太郎') < 0 && Array.isArray(JSON.parse(ex).cameras), '書き出す設定にPC名・操作者名は入らない');
   // 初期設定の画面にも共有の設定がある
   click(w, $(w, '[data-act="setup"]'), '初期設定を開く'); await sleep(500);
-  check(/設定ファイルの置き場所/.test(text(w, '#suBody')) && !!$(w, '#suBody [data-su="shared"]'), '初期設定の画面でツールのフォルダを選べる');
+  check(/ツールのフォルダ/.test(text(w, '#suBody')) && !!$(w, '#suBody [data-su="shared"]'), '初期設定の画面でツールのフォルダを選べる');
   click(w, $(w, '#suClose'), '閉じる'); await sleep(300);
   check(!$(w, '[data-act="shared-stop"]'), '設定ファイルを使うのをやめるボタンはない');
 }
