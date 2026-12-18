@@ -2478,7 +2478,7 @@ async function statsRun() {
     check(mo.buckets.length === 31 && mo.buckets[16].count === 4 && mo.buckets[0].label === '1', '今月は1日ごと(31日分)');
     // 画面(日付は上と同じ日として描く)
     const keepS = w.CM.stats;
-    w.CM.stats = (id, p) => keepS(id, p, base + 12 * H);
+    w.CM.stats = (id, p, n, rg) => keepS(id, p, base + 12 * H, rg);
     w.CMUI.statsPeriod = 'day';
     click(w, w.document.querySelector('.tab[data-tab="stats"]'), '集計タブ');
     await sleep(500);
@@ -2501,6 +2501,26 @@ async function statsRun() {
     check($$(w, '#statsHours .vbar').length === 24 && /0〜23時/.test(text(w, '#statsHours')), '今週・今月はアラートが多い時間帯の図(24本)');
     click(w, $(w, '[data-speriod="month"]'), '今月'); await sleep(500);
     check($$(w, '#statsCount .vbar').length === 31 && w.localStorage.getItem('cm.statsPeriod') === 'month', '今月は31本。選んだ期間は覚える');
+    // 日付の範囲を指定する(開始日〜終了日)
+    check($(w, '#statsFrom') && $(w, '#statsTo') && $(w, '#statsFrom').value === '2026-12-01' && $(w, '#statsTo').value === '2026-12-31', '期間の欄には今の期間(今月なら1日〜月末)が入る: ' + $(w, '#statsFrom').value + '〜' + $(w, '#statsTo').value);
+    check(!!$(w, '#statsFrom + .cal-btn') && !!$(w, '#statsTo + .cal-btn'), '開始日・終了日はカレンダーからも選べる');
+    const setDate = async (id, v) => { const el = $(w, id); el.value = v; el.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(500); };
+    await setDate('#statsFrom', '2026-12-16'); await setDate('#statsTo', '2026-12-17');
+    check(w.CMUI.statsPeriod === 'range' && !$(w, '[data-speriod].on') && /期間: 12\/16\(水\) 〜 12\/17\(木\)\(2日\)/.test(text(w, '#statsRange')), '開始日・終了日を選ぶと、その期間で数える: ' + text(w, '#statsRange'));
+    check($$(w, '#statsCount .vbar').length === 2 && /1日ごと/.test(text(w, '#statsCount')) && $$(w, '#statsHours .vbar').length === 24, '2日以上は1日ごとの棒と時間帯の図: ' + text(w, '#statAlerts'));
+    await setDate('#statsTo', '2026-12-16');
+    check($$(w, '#statsCount .vbar').length === 24 && /1時間ごと/.test(text(w, '#statsCount')) && !$(w, '#statsHours'), '1日だけなら1時間ごと、時間帯の図は出さない');
+    await setDate('#statsFrom', '2026-12-18');
+    check($(w, '#statsFrom').value === '2026-12-18' && $(w, '#statsTo').value === '2026-12-18', '開始日を終了日より後にすると、終了日も合わせる');
+    check(w.localStorage.getItem('cm.statsPeriod') === 'range' && w.localStorage.getItem('cm.statsFrom') === '2026-12-18', '指定した期間も覚える');
+    {
+      const r = w.CM.statsRange('range', 0, { from: '2026-12-10', to: '2026-12-01' });
+      check(r.from === new Date(2026, 11, 1).getTime() && r.to === new Date(2026, 11, 11).getTime(), '逆に渡しても開始〜終了の日の終わりまで');
+      const st20 = await keepS(cam.id, 'range', base, { from: '2026-11-20', to: '2026-12-17' });
+      check(st20.days === 28 && st20.buckets.length === 28 && st20.buckets[0].label === '11/20' && st20.buckets[27].label === '12/17', '長い期間は月/日の見出しで1日ごと: ' + st20.buckets[0].label);
+    }
+    click(w, $(w, '[data-speriod="day"]'), '今日'); await sleep(500);
+    check(w.CMUI.statsPeriod === 'day' && $$(w, '#statsCount .vbar').length === 24, '今日のボタンで戻れる');
     w.CM.queryRecords = keepQ; w.CM.alerts = keepA; cam.leds = keepL; w.CM.stats = keepS;
   }
   // デモの本物の記録でも、写真の枚数が記録と合う

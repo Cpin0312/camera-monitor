@@ -31,7 +31,8 @@
     alertPick: new Set(), // 一括更新のためにチェックで選んだアラート
     hist: { cam: '', from: U.ymd(new Date()), to: U.ymd(new Date()), result: '', items: null, shown: 120, sel: new Set(),
       order: localStorage.getItem('cm.histOrder') || 'new', view: localStorage.getItem('cm.histView') || 'cards' },
-    statsPeriod: localStorage.getItem('cm.statsPeriod') || 'day', // 集計の期間(day/week/month)
+    statsPeriod: localStorage.getItem('cm.statsPeriod') || 'day', // 集計の期間(day/week/month/range)
+    statsFrom: localStorage.getItem('cm.statsFrom') || '', statsTo: localStorage.getItem('cm.statsTo') || '', // range のときの開始日・終了日
     draft: null,
     draftDirty: false,
   };
@@ -1485,13 +1486,15 @@
   async function renderStats(view) {
     const cam = selectedCam();
     if (!cam) { view.innerHTML = '<div class="noimg" style="padding:40px">カメラがまだありません。設定タブでカメラを追加してください。</div>'; return; }
-    const period = STATS_PERIODS.some((p) => p[0] === ui.statsPeriod) ? ui.statsPeriod : 'day';
-    const st = await CM.stats(cam.id, period);
+    let period = STATS_PERIODS.some((p) => p[0] === ui.statsPeriod) ? ui.statsPeriod : 'day';
+    if (ui.statsPeriod === 'range' && U.parseYmd(ui.statsFrom) && U.parseYmd(ui.statsTo)) period = 'range';
+    const st = await CM.stats(cam.id, period, null, period === 'range' ? { from: ui.statsFrom, to: ui.statsTo } : null);
     const wd = ['日', '月', '火', '水', '木', '金', '土'];
     const dt = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + wd[d.getDay()] + ')'; };
-    const range = period === 'day' ? dt(st.from) : dt(st.from) + ' 〜 ' + dt(st.to - 1);
+    const range = st.days <= 1 ? dt(st.from) : dt(st.from) + ' 〜 ' + dt(st.to - 1) + '(' + st.days + '日)';
     const camOpts = sortedCams().map((c) => '<option value="' + c.id + '"' + (c.id === cam.id ? ' selected' : '') + '>' + c.no + ' ' + esc(c.name) + '</option>').join('');
-    const pname = STATS_PERIODS.find((p) => p[0] === period)[1];
+    const pname = period === 'range' ? '期間' : STATS_PERIODS.find((p) => p[0] === period)[1];
+    const today = U.ymd(new Date());
     const areaRate = st.areas.slice().sort((a, b) => b.rate - a.rate || b.alertPhotos - a.alertPhotos)
       .map((a) => ({ name: a.name, ratio: a.rate, text: statsPct(a.alertPhotos, st.photos) + '(' + a.alertPhotos + '枚)', color: 'yellow' }));
     const areaOn = st.areas.map((a) => ({ name: a.name, ratio: a.onRate, text: a.measured ? '点灯 ' + statsPct(a.onPhotos, a.measured) + '(' + a.measured + '枚中 ' + a.onPhotos + '枚)' : '測った写真なし', color: 'green' }));
@@ -1508,6 +1511,7 @@
       '<div class="panel"><div class="row">' +
       '<label>カメラ <select id="statsCam">' + camOpts + '</select></label>' +
       '<span class="seg" role="group" aria-label="期間">' + STATS_PERIODS.map(([v, t]) => '<button data-speriod="' + v + '" class="' + (v === period ? 'on' : '') + '">' + t + '</button>').join('') + '</span>' +
+      '<label class="stats-dates' + (period === 'range' ? ' on' : '') + '">期間 <input type="date" id="statsFrom" value="' + U.ymd(new Date(st.from)) + '" max="' + today + '"> 〜 <input type="date" id="statsTo" value="' + U.ymd(new Date(st.to - 1)) + '" max="' + today + '"></label>' +
       '<span class="muted" id="statsRange">' + esc(pname + ': ' + range) + '</span></div></div>' +
       '<div class="stat-nums">' +
       '<div class="stat-num alert"><div class="lbl">アラートの件数</div><div class="val" id="statAlerts">' + st.alerts + '<small>件</small></div><div class="note">点滅の始まり・終わりも1件ずつ数えます</div></div>' +
@@ -1515,11 +1519,11 @@
       '<div class="stat-num alert"><div class="lbl">アラート率</div><div class="val" id="statRate">' + statsPct(st.alertPhotos, st.photos) + '</div><div class="note">アラートが出た写真 ' + st.alertPhotos + '枚 ÷ 検査した写真 ' + st.photos + '枚</div></div>' +
       '</div>' +
       '<div class="stats-grid">' +
-      '<div class="panel wide" id="statsCount"><h3>アラートの件数(' + (period === 'day' ? '1時間ごと' : '1日ごと') + ')</h3>' + vbarsHtml(st.buckets, 'yellow', '件') + '</div>' +
+      '<div class="panel wide" id="statsCount"><h3>アラートの件数(' + (st.days <= 1 ? '1時間ごと' : '1日ごと') + ')</h3>' + vbarsHtml(st.buckets, 'yellow', '件') + '</div>' +
       '<div class="panel" id="statsAreaRate"><h3>監視範囲ごとのアラート率</h3><div class="muted stats-help">その範囲でアラートが出た写真 ÷ 検査した写真。多い順</div>' + hbarsHtml(areaRate, 'このカメラには監視範囲がありません') + '</div>' +
       '<div class="panel" id="statsAreaOn"><h3>監視範囲ごとの点灯している割合</h3><div class="muted stats-help">点灯と判断した写真 ÷ 測った写真(写真の枚数で数えた割合です)</div>' + hbarsHtml(areaOn, 'このカメラには監視範囲がありません') + '</div>' +
       '<div class="panel" id="statsKinds"><h3>変わり方の内訳</h3><div class="muted stats-help">アラートになった変わり方の回数(点灯・消灯が何回変わったか)</div>' + hbarsHtml(kindRows, '') + '</div>' +
-      (period === 'day' ? '' : '<div class="panel" id="statsHours"><h3>アラートが多い時間帯</h3><div class="muted stats-help">' + esc(pname) + 'のアラートを0〜23時に分けた合計</div>' + vbarsHtml(hours, 'yellow', '件') + '</div>') +
+      (st.days <= 1 ? '' : '<div class="panel" id="statsHours"><h3>アラートが多い時間帯</h3><div class="muted stats-help">' + esc(pname) + 'のアラートを0〜23時に分けた合計</div>' + vbarsHtml(hours, 'yellow', '件') + '</div>') +
       '</div></div>';
   }
   ui.renderStats = renderStats;
@@ -3505,6 +3509,18 @@
       if (t.id === 'liveSplit') { ui.liveSplit = parseInt(t.value, 10); localStorage.setItem('cm.liveSplit', t.value); ui.livePage = 0; render(); return; }
       if (t.dataset.af) { ui.alertFilter[t.dataset.af] = t.value; if (t.dataset.af === 'from' || t.dataset.af === 'to') ui.alertFilter.auto = false; render(); return; }
       if (t.id === 'histOrder') { ui.hist.order = t.value; localStorage.setItem('cm.histOrder', t.value); render(); return; }
+      if (t.id === 'statsFrom' || t.id === 'statsTo') {
+        const f = $('#statsFrom'), g = $('#statsTo');
+        if (!f || !g || !U.parseYmd(f.value) || !U.parseYmd(g.value)) return;
+        let a = f.value, b = g.value;
+        const td = U.ymd(new Date());
+        if (a > td) a = td;
+        if (b > td) b = td; // 今日より先は数えない
+        if (a > b) { if (t.id === 'statsFrom') b = a; else a = b; } // 開始日が終了日より後なら、もう一方を合わせる
+        ui.statsPeriod = 'range'; ui.statsFrom = a; ui.statsTo = b;
+        localStorage.setItem('cm.statsPeriod', 'range'); localStorage.setItem('cm.statsFrom', a); localStorage.setItem('cm.statsTo', b);
+        render(); return;
+      }
       if (t.id === 'statsCam') { if (t.value) { ui.camId = t.value; localStorage.setItem('cm.cam', t.value); render(); } return; }
       if (t.dataset.hf) { ui.hist[t.dataset.hf] = t.value; ui.hist.items = null; ui.hist.shown = 120; ui.hist.sel.clear(); render(); return; }
       if (t.dataset.pick) {

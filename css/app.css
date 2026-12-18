@@ -703,3 +703,4 @@ input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
 .cal-grid button[disabled] { opacity: .3; cursor: default; }
 .cal-foot { display: flex; justify-content: space-between; margin-top: 8px; }
 .warn-text { color: var(--yellow); }
+.stats-dates.on input[type=date] { border-color: var(--blue-hi); }

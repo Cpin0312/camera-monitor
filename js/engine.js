@@ -606,10 +606,18 @@
   };
 
   /* ---------- 集計 ----------
-   * カメラ1台の今日・今週(月曜から)・今月の数を出す。期間は now を含む日・週・月。
+   * カメラ1台の今日・今週(月曜から)・今月、または指定した日付の範囲(period = 'range'、range = {from, to} は 'YYYY-MM-DD')の数を出す。
+   * 今日・今週・今月は now を含む日・週・月。
    * 検査した写真 = 写真がある記録。アラート率 = アラートが出た写真 ÷ 検査した写真。
    * アラートの件数はアラートの一覧(点滅の始まり・終わりも1件ずつ)から数える */
-  CM.statsRange = function (period, now) {
+  CM.statsRange = function (period, now, range) {
+    if (period === 'range' && range) {
+      let a = U.parseYmd(range.from), b = U.parseYmd(range.to);
+      if (a && b) {
+        if (a > b) { const t = a; a = b; b = t; }
+        return { from: a.getTime(), to: new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1).getTime() };
+      }
+    }
     const d = new Date(now || Date.now());
     const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     let end;
@@ -623,23 +631,25 @@
     return { from: start.getTime(), to: end.getTime() };
   };
 
-  CM.stats = async function (camId, period, now) {
+  CM.stats = async function (camId, period, now, range) {
     const cam = CM.camera(camId);
-    const { from, to } = CM.statsRange(period, now);
+    const { from, to } = CM.statsRange(period, now, range);
+    const days = Math.round((to - from) / 86400000); // 期間の日数(夏時間のない前提)
     const lastDay = U.ymd(new Date(to - 1));
     const recs = (await CM.queryRecords(U.ymd(new Date(from)), lastDay, camId)).filter((r) => r.taken >= from && r.taken < to);
     const photos = recs.filter((r) => r.file && r.result !== 'fail');
     const alertPhotos = photos.filter((r) => r.result === 'alert').length;
     const alerts = CM.alerts.filter((a) => a.cameraId === camId && a.at >= from && a.at < to);
-    // アラートの件数の並び(今日は1時間ごと、今週・今月は1日ごと)
+    // アラートの件数の並び(1日だけなら1時間ごと、2日以上は1日ごと)
     const buckets = [];
-    if (period === 'day') {
+    if (days <= 1) {
       for (let h = 0; h < 24; h++) buckets.push({ label: h + '時', from: from + h * 3600000, to: from + (h + 1) * 3600000, count: 0 });
     } else {
       const wd = ['日', '月', '火', '水', '木', '金', '土'];
       for (let t = new Date(from); t.getTime() < to; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
         const n = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
-        buckets.push({ label: period === 'week' ? (t.getMonth() + 1) + '/' + t.getDate() + '(' + wd[t.getDay()] + ')' : String(t.getDate()), from: t.getTime(), to: n.getTime(), count: 0 });
+        const md = (t.getMonth() + 1) + '/' + t.getDate();
+        buckets.push({ label: days <= 7 ? md + '(' + wd[t.getDay()] + ')' : period === 'month' ? String(t.getDate()) : md, from: t.getTime(), to: n.getTime(), count: 0 });
       }
     }
     const hours = new Array(24).fill(0);
@@ -684,7 +694,7 @@
     const pct = (n, d) => (d ? n / d : 0);
     areas.forEach((a) => { a.rate = pct(a.alertPhotos, photos.length); a.onRate = pct(a.onPhotos, a.measured); });
     return {
-      period, from, to, photos: photos.length, alertPhotos, alerts: alerts.length, rate: pct(alertPhotos, photos.length),
+      period, from, to, days, photos: photos.length, alertPhotos, alerts: alerts.length, rate: pct(alertPhotos, photos.length),
       buckets: buckets.map((b) => ({ label: b.label, count: b.count, future: b.from > (now || Date.now()) })), hours, areas, kinds,
     };
   };
