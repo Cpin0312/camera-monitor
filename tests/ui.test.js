@@ -1750,8 +1750,14 @@ function fakeFs(w, name, log) {
     createWritable: async () => {
       const parts = [];
       return {
-        write: async (b) => { parts.push(typeof b === 'string' ? b : await b.text()); },
-        close: async () => { dir.files.set(n, { data: parts.join(''), mt: Date.now() }); if (log) log.push(dir.path + n); },
+        write: async (b) => { parts.push(b); },
+        close: async () => {
+          const bin = parts.some((p) => typeof p !== 'string' && !/json|text/.test(p.type || ''));
+          let data;
+          if (bin) data = new w.Blob(parts);
+          else { const t = []; for (const p of parts) t.push(typeof p === 'string' ? p : await p.text()); data = t.join(''); }
+          dir.files.set(n, { data: data, mt: Date.now() }); if (log) log.push(dir.path + n);
+        },
       };
     },
   });
@@ -1947,6 +1953,29 @@ async function setupRun() {
   click(w, $(w, '#cSave'), '追加する'); await sleep(800);
   check(w.CM.camReady(w.CM.settings.cameras[0]), '選んだフォルダで読める');
   check(!store.text('settings.json'), 'カメラを足しても保存先には設定を置かない');
+  // 6c. マスター写真: 初期設定で master フォルダができ、カメラ名のファイル名で写す
+  {
+    check(share.dirs.has('master'), '初期設定でツールのフォルダの中に master フォルダができる');
+    const cid = w.CM.settings.cameras[0].id;
+    w.CMUI.selectCam && w.CMUI.selectCam(cid);
+    click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
+    click(w, $(w, '#editCam'), '編集'); await sleep(800);
+    check(/未設定/.test(text(w, '#cMasterInfo')), 'マスター写真が未設定と出る: ' + text(w, '#cMasterInfo'));
+    click(w, $(w, '#cMasterShown'), '表示中の写真にする'); await sleep(600);
+    check(/master\/入口\.jpg/.test(text(w, '#cMasterInfo')), '保存すると master/入口.jpg に写すと出る: ' + text(w, '#cMasterInfo'));
+    click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+    const md = share.dirs.get('master');
+    check(md && md.files.has('入口.jpg') && w.CM.camera(cid).master && w.CM.camera(cid).master.file === '入口.jpg', 'ツールのフォルダの master に 入口.jpg ができ、設定に入る');
+    check(readSet(share).cameras[0].master && readSet(share).cameras[0].master.file === '入口.jpg', 'カメラの設定ファイルにもマスター写真の名前が入る');
+    click(w, $(w, '#editCam'), '編集'); await sleep(800);
+    $(w, '#cName').value = '入口(東)';
+    click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+    check(md.files.has('入口(東).jpg') && !md.files.has('入口.jpg') && w.CM.camera(cid).master.file === '入口(東).jpg', 'カメラ名を変えるとマスター写真の名前も変わる');
+    click(w, $(w, '#editCam'), '編集'); await sleep(400);
+    $(w, '#cName').value = '入口';
+    click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+    check(md.files.has('入口.jpg') && w.CM.camera(cid).master.file === '入口.jpg', '名前を戻すとマスター写真の名前も戻る');
+  }
   check(readSet(share).cameras.length === 1, 'カメラを足すと設定ファイルにも自動で入る');
   check(!/設定ファイルと違います/.test(text(w, '#banners')) && !$(w, '[data-notice="shared-write"]'), '自動で書いたので「違います」も書けない知らせも出ない');
   // 6b. ほかのPCが先に設定ファイルを書き換えていたら、上書きしない
@@ -2579,6 +2608,82 @@ async function perfRun() {
   return res;
 }
 
+async function masterRun() {
+  log('== マスター写真(デモ)');
+  const w = makeDom('?demo');
+  await sleep(1500);
+  w.CM.setPc('テストPC');
+  const src = w.CMDemo.sourceRoot;
+  const srcWrites = [];
+  // 元の写真のフォルダには何も書かない・消さないことを確かめる
+  const watch = (d) => { ['removeEntry', 'getFileHandle', 'getDirectoryHandle'].forEach((k) => { const f = d[k]; if (!f) return; d[k] = async function (n, o) { if (k === 'removeEntry' || (o && o.create)) srcWrites.push(k + ' ' + n); const r = await f.call(this, n, o); if (r && r.kind === 'directory' && !r.__watched) { r.__watched = true; watch(r); } return r; }; }); };
+  watch(src);
+  const b = w.CM.backend;
+  const cam1 = w.CM.settings.cameras[0];
+  w.CMUI.selectCam(cam1.id);
+  click(w, $(w, '.tab[data-tab="shoot"]'), 'tab shoot'); await sleep(300);
+  click(w, $(w, '#editCam'), '編集'); await sleep(800);
+  check(/未設定/.test(text(w, '#cMasterInfo')), '最初はマスター写真が未設定と出る: ' + text(w, '#cMasterInfo'));
+  check(/マスター写真が未設定なので、定期撮影で表示中の写真/.test(text(w, '#cPhotoInfo')), '未設定のうちは、表示中の写真で描くと出る: ' + text(w, '#cPhotoInfo'));
+  click(w, $(w, '#cLedEdit'), '確認'); await sleep(500);
+  check(/マスター写真が未設定です/.test(text(w, '#toasts')), '確認を押すと、マスター写真を設定するよう案内する');
+  click(w, $(w, '[data-fe="cancel"]'), 'やめる'); await sleep(200);
+  click(w, $(w, '#cMasterShown'), '表示中の写真にする'); await sleep(600);
+  const want1 = w.CMUtil.safeFileName(cam1.name) + '.jpg';
+  check(text(w, '#cMasterInfo').indexOf('master/' + want1) >= 0, '保存するとカメラ名のファイル名で写すと出る: ' + text(w, '#cMasterInfo'));
+  check(/マスター写真にする写真/.test(text(w, '#cPhotoInfo')), '選んだ写真で監視範囲を描く: ' + text(w, '#cPhotoInfo'));
+  check((await b.list('master')).length === 0, '保存するまでは写さない');
+  click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+  check((await b.list('master')).join() === want1 && w.CM.camera(cam1.id).master.file === want1, '保存すると master/' + want1 + ' に写す');
+  {
+    const m = await b.readBlob('master/' + want1);
+    const shown = await w.CM.shownPhoto(w.CM.camera(cam1.id), null);
+    check(m && shown && m.size === shown.blob.size && (await m.text()) === (await shown.blob.text()), '写したものは写真そのもの: ' + (m && m.size));
+  }
+  click(w, $(w, '#editCam'), '編集'); await sleep(800);
+  check(text(w, '#cPhotoInfo').indexOf('マスター写真 ' + want1) === 0, '開き直すとマスター写真で描く: ' + text(w, '#cPhotoInfo'));
+  // 名前を変える(ファイル名に使えない字を含む)
+  $(w, '#cName').value = '1号機/前:右';
+  $(w, '#cName').dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(50);
+  check(/1号機_前_右\.jpg に名前を変えます/.test(text(w, '#cMasterInfo')), '名前を変えると、保存でファイル名も変わると出る: ' + text(w, '#cMasterInfo'));
+  click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+  check((await b.list('master')).join() === '1号機_前_右.jpg' && w.CM.camera(cam1.id).master.file === '1号機_前_右.jpg' && w.CM.camera(cam1.id).name === '1号機/前:右', '保存するとマスター写真のファイル名も変わる(使えない字は「_」)');
+  // ファイルから選ぶ(2台目、同じ名前にする)
+  const cam2 = w.CM.settings.cameras[1];
+  w.CMUI.selectCam(cam2.id); await sleep(200);
+  click(w, $(w, '#editCam'), '編集'); await sleep(800);
+  $(w, '#cName').value = '1号機/前:右';
+  const png = new w.File([new Uint8Array(2000).fill(7)], '選んだ写真.PNG', { type: 'image/png' });
+  const inp = $(w, '#cMasterInput');
+  Object.defineProperty(inp, 'files', { configurable: true, value: [png] });
+  inp.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(400);
+  check(/選んだ写真\.PNG/.test(text(w, '#cMasterInfo')) && /master\/1号機_前_右\.png/.test(text(w, '#cMasterInfo')), 'ファイルから選べる(拡張子はそのファイルのもの): ' + text(w, '#cMasterInfo'));
+  click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+  const f2 = w.CM.camera(cam2.id).master.file;
+  check(f2 === '1号機_前_右.png' && (await b.readBlob('master/' + f2)).size === 2000, '2台目のマスター写真が写る: ' + f2);
+  // さらに1台目を png にして同じ名前になるとき
+  w.CMUI.selectCam(cam1.id); await sleep(200);
+  click(w, $(w, '#editCam'), '編集'); await sleep(800);
+  const inp1 = $(w, '#cMasterInput');
+  Object.defineProperty(inp1, 'files', { configurable: true, value: [new w.File([new Uint8Array(1500)], 'x.png', { type: 'image/png' })] });
+  inp1.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(400);
+  click(w, $(w, '#cSave'), '保存する'); await sleep(800);
+  const f1 = w.CM.camera(cam1.id).master.file;
+  check(f1 === '1号機_前_右_' + cam1.no + '.png' && !(await b.list('master')).includes('1号機_前_右.jpg') && (await b.list('master')).length === 2, 'ほかのカメラと同じ名前になるときは「_番号」を付け、前のマスター写真は消す: ' + f1 + ' / ' + (await b.list('master')).join());
+  // 2台目を消すと、そのマスター写真も消える
+  await w.CM.applySettings(Object.assign(JSON.parse(JSON.stringify(w.CM.settings)), { cameras: w.CM.settings.cameras.filter((c) => c.id !== cam2.id).map((c) => JSON.parse(JSON.stringify(c))) }));
+  await sleep(200);
+  check((await b.list('master')).join() === f1 || (await b.list('master')).join() === '1号機_前_右.png', 'カメラを消すと、そのマスター写真も消す: ' + (await b.list('master')).join());
+  check(w.CM.camera(cam1.id).master.file === '1号機_前_右.png', 'ぶつからなくなったら「_番号」を取る: ' + w.CM.camera(cam1.id).master.file);
+  // マスター写真のファイルがなくなっていたら
+  await b.remove('master/' + w.CM.camera(cam1.id).master.file);
+  click(w, $(w, '#editCam'), '編集'); await sleep(800);
+  check(/見つかりません/.test(text(w, '#cMasterInfo')) && /マスター写真が見つからないので/.test(text(w, '#cPhotoInfo')), 'ファイルがなくなっていたら選び直すよう案内し、表示中の写真で描く');
+  click(w, $(w, '#cCancel'), 'やめる'); await sleep(200);
+  check(srcWrites.length === 0, '元の写真のフォルダには何も書かない・消さない: ' + srcWrites.join());
+  w.close();
+}
+
 (async () => {
   if (process.env.ONLY) { try { await eval(process.env.ONLY + '()'); } catch (e) { errors.push(process.env.ONLY + ': ' + e.stack); } log('\n== 問題: ' + errors.length); errors.forEach((e) => log(' - ' + e)); process.exit(errors.length ? 1 : 0); }
   try { await demoRun(); } catch (e) { errors.push('demoRun: ' + e.stack); }
@@ -2593,6 +2698,7 @@ async function perfRun() {
   try { await splitRun(); } catch (e) { errors.push('splitRun: ' + e.stack); }
   try { await statsRun(); } catch (e) { errors.push('statsRun: ' + e.stack); }
   try { await panelRun(); } catch (e) { errors.push('panelRun: ' + e.stack); }
+  try { await masterRun(); } catch (e) { errors.push('masterRun: ' + e.stack); }
   log('\n== 問題: ' + errors.length);
   errors.forEach((e) => log(' - ' + e));
   process.exit(errors.length ? 1 : 0);

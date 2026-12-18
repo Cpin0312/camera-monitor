@@ -263,12 +263,18 @@
     const dirs = new Map();
     const fileHandle = (n) => ({
       kind: 'file', name: n,
-      getFile: async () => { const v = files.get(n); if (!v) throw notFound(); return new File([v.text], n, { type: 'application/json', lastModified: v.time }); },
+      getFile: async () => { const v = files.get(n); if (!v) throw notFound(); return new File([v.blob || v.text], n, { type: v.blob ? v.blob.type : 'application/json', lastModified: v.time }); },
       createWritable: async () => {
         const parts = [];
         return {
-          write: async (b) => { parts.push(typeof b === 'string' ? b : await b.text()); },
-          close: async () => { files.set(n, { text: parts.join(''), time: Date.now() }); },
+          write: async (b) => { parts.push(b); },
+          close: async () => {
+            if (parts.every((p) => typeof p === 'string' || /json|text/.test(p.type || ''))) {
+              const texts = [];
+              for (const p of parts) texts.push(typeof p === 'string' ? p : await p.text());
+              files.set(n, { text: texts.join(''), time: Date.now() });
+            } else files.set(n, { text: '', blob: new Blob(parts, { type: (parts[0] && parts[0].type) || '' }), time: Date.now() });
+          },
         };
       },
     });

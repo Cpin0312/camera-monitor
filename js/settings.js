@@ -228,6 +228,10 @@
       delete cam.folderName; // 作りかけの版の目印(使わない)
       cam.leds = Array.isArray(c.leds) ? c.leds.map(cleanLed).filter((l) => l.rect.w > 0 && l.rect.h > 0) : [];
       cam.notify = cleanCameraNotify(c.notify);
+      // マスター写真(ツールのフォルダの master フォルダの中のファイル名)。フォルダをまたぐ名前は使わない
+      const mf = c.master && typeof c.master === 'object' && typeof c.master.file === 'string' ? c.master.file : '';
+      if (mf && !/[\\/:*?"<>|\x00-\x1f]/.test(mf) && mf.trim() === mf && mf.indexOf('.') > 0) cam.master = { file: mf, from: String(c.master.from || '').slice(0, 300), at: Number(c.master.at) || null };
+      else delete cam.master;
       return cam;
     });
     return out;

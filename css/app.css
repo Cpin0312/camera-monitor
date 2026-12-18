@@ -702,3 +702,4 @@ input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
 .cal-grid button.sel { background: var(--accent, #4aa3ff); color: #fff; }
 .cal-grid button[disabled] { opacity: .3; cursor: default; }
 .cal-foot { display: flex; justify-content: space-between; margin-top: 8px; }
+.warn-text { color: var(--yellow); }

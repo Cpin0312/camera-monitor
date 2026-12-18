@@ -180,6 +180,7 @@
     }
     await CM.splitSharedIfOld();
     await CM.migrateLegacy();
+    try { await CM.prepareMaster(); } catch (e) { console.warn('master フォルダを作れませんでした', e); }
     CM.emit('change');
     return res;
   };
@@ -564,6 +565,7 @@
       // 検査枠やしきい値が変わったら、次の取得でひとつ前の写真を測り直してから比べる
       if (!o || JSON.stringify(o.leds || []) !== JSON.stringify(cam.leds || []) || o.folder !== cam.folder) { CM.runtime(cam.id).prevLeds = null; CM.runtime(cam.id).blink = null; }
     }
+    await syncMasters(old, CM.settings);
     await CM.saveSettings();
     if (CM.timer) CM.startScheduler(); // 画面の読み直し間隔が変わったとき
     CM.emit('change');
@@ -1059,6 +1061,88 @@
   CM.blinkText = (list) => (list || []).map((b) => b.end ? b.name + ': 点滅が終わり、今は' + (b.on ? '点灯' : '消灯')
     : b.name + ': ' + (b.from === true ? '点灯から' : b.from === false ? '消灯から' : '') + '点滅(直近' + b.photos + '枚で' + b.swaps + '回入れ替わり)').join('、');
   CM.ledChangesText = (changes) => (changes || []).map((c) => c.name + ': ' + CM.ledStateName(c.from) + '→' + CM.ledStateName(c.to)).join('、');
+
+  /* ---------- マスター写真 ----------
+   * 監視範囲を描くもとにする、カメラごとの1枚。ツールのフォルダ(設定ファイルのあるフォルダ)の中の master フォルダに、
+   * カメラ名のファイル名(例: 入口.jpg)で写しておく。元の写真のフォルダには何も書かない。
+   * カメラ名を変えたら、ファイル名も同じ名前に変える。デモでツールのフォルダを選ぶ前は、デモの保存先に置く */
+  CM.MASTER_DIR = 'master';
+  CM.masterStore = function () {
+    if (CM.sharedRoot && CM.sharedOk) return ST.folderBackend(CM.sharedRoot);
+    if (root.CMDemo && root.CMDemo.active && CM.backend) return CM.backend;
+    return null;
+  };
+  /* 初期設定で、ツールのフォルダの中に master フォルダを作る。作れたら真 */
+  CM.prepareMaster = async function () {
+    if (!CM.sharedRoot || !CM.sharedOk) return false;
+    if (!(await ST.ensurePermission(CM.sharedRoot, 'readwrite', false))) return false;
+    await ST.folderBackend(CM.sharedRoot).mkdir(CM.MASTER_DIR);
+    return true;
+  };
+  CM.hasMasterDir = async function () {
+    if (!CM.sharedRoot || !CM.sharedOk) return false;
+    try { await CM.sharedRoot.getDirectoryHandle(CM.MASTER_DIR); return true; } catch (e) { return false; }
+  };
+  const MASTER_EXT = ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp'];
+  CM.masterExt = function (name, type) {
+    const m = /\.([A-Za-z0-9]+)$/.exec(name || '');
+    const e = m ? m[1].toLowerCase() : '';
+    if (MASTER_EXT.indexOf(e) >= 0) return e;
+    const t = /^image\/([a-z]+)/.exec(type || '');
+    if (t && MASTER_EXT.indexOf(t[1]) >= 0) return t[1] === 'jpeg' ? 'jpg' : t[1];
+    return 'jpg';
+  };
+  /* カメラ名からマスター写真のファイル名を決める。ほかのカメラと同じ名前になるときは、後ろに「_カメラの番号」を付ける */
+  CM.masterFileName = function (cam, ext, cameras) {
+    const base = U.safeFileName(cam.name) || ('camera' + cam.no);
+    const taken = (n) => (cameras || []).some((c) => c.id !== cam.id && c.master && c.master.file.toLowerCase() === n.toLowerCase());
+    let n = base + '.' + ext;
+    if (taken(n)) n = base + '_' + cam.no + '.' + ext;
+    for (let k = 2; taken(n); k++) n = base + '_' + cam.no + '_' + k + '.' + ext;
+    return n;
+  };
+  /* 選んだ写真をマスター写真として写す(前のマスター写真の名前が変わるなら、前のほうは消す)。cam.master を書き換える */
+  CM.setMaster = async function (cam, blob, from, cameras) {
+    const st = CM.masterStore();
+    if (!st) throw new Error('ツールのフォルダを選んでいないので、マスター写真を置けません');
+    const file = CM.masterFileName(cam, CM.masterExt(from, blob.type), cameras);
+    await st.writeBlob(CM.MASTER_DIR + '/' + file, blob);
+    const old = cam.master && cam.master.file;
+    if (old && old.toLowerCase() !== file.toLowerCase() && !(cameras || []).some((c) => c.id !== cam.id && c.master && c.master.file.toLowerCase() === old.toLowerCase())) {
+      await st.remove(CM.MASTER_DIR + '/' + old);
+    }
+    cam.master = { file: file, from: String(from || ''), at: CM.now() };
+    return cam.master;
+  };
+  CM.readMaster = async function (cam) {
+    if (!cam || !cam.master) return null;
+    const st = CM.masterStore();
+    if (!st) return null;
+    try { return await st.readBlob(CM.MASTER_DIR + '/' + cam.master.file); } catch (e) { return null; }
+  };
+  /* 設定を入れ替えたあと、カメラ名とマスター写真のファイル名をそろえる。消したカメラのマスター写真は消す */
+  async function syncMasters(old, next) {
+    const st = CM.masterStore();
+    if (!st) return;
+    for (const cam of next.cameras) {
+      if (!cam.master) continue;
+      const cur = cam.master.file;
+      const want = CM.masterFileName(cam, CM.masterExt(cur), next.cameras);
+      if (want.toLowerCase() === cur.toLowerCase()) continue; // 大文字・小文字だけの違いは変えない(Windowsでは同じ名前)
+      try {
+        const b = await st.readBlob(CM.MASTER_DIR + '/' + cur);
+        if (!b) continue; // ファイルがない。カメラの編集で設定し直してもらう
+        await st.writeBlob(CM.MASTER_DIR + '/' + want, b);
+        await st.remove(CM.MASTER_DIR + '/' + cur);
+        cam.master = Object.assign({}, cam.master, { file: want });
+      } catch (e) { console.warn('マスター写真の名前を変えられませんでした', cur, e); }
+    }
+    for (const o of old.cameras || []) {
+      if (!o.master || next.cameras.some((c) => c.id === o.id)) continue;
+      if (next.cameras.some((c) => c.master && c.master.file.toLowerCase() === o.master.file.toLowerCase())) continue;
+      try { await st.remove(CM.MASTER_DIR + '/' + o.master.file); } catch (e) { /* もうない */ }
+    }
+  }
 
   /* 監視範囲を描くもとにする写真。定期撮影で表示中の記録の写真を読み、
      読めなければ(または表示中のものがなければ)フォルダのいちばん新しい写真 */

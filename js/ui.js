@@ -150,6 +150,7 @@
     if (!opts.sticky) setTimeout(() => el.remove(), (opts.seconds || 4) * 1000);
   }
   ui.toast = toast;
+  ui.selectCam = selectCam;
 
   function modal(html, wide) {
     const root2 = $('#modalRoot');
@@ -1781,8 +1782,11 @@
       '<div id="cNotifyWays" class="row" style="margin-top:6px' + (cam.notify.mode === 'custom' ? '' : ';display:none') + '">' +
       S.NOTIFY_WAYS.map((k) => '<label><input type="checkbox" data-cn="' + k + '"' + (cam.notify.ways[k] ? ' checked' : '') + '> ' + WAY_NAME[k] + '</label>').join('') +
       '<span class="muted">音の種類やメールの宛先などは、設定タブの「知らせ方」のものを使います。</span></div></div>' +
+      '<label>マスター写真</label><div><div class="row"><span id="cMasterInfo"></span></div>' +
+      '<div class="row" style="margin-top:4px"><button id="cMasterShown">表示中の写真にする</button><button id="cMasterFile">ファイルから選ぶ</button><input type="file" id="cMasterInput" accept="image/*" style="display:none"></div>' +
+      '<div class="muted">監視範囲はこの写真で描きます。保存すると、ツールのフォルダの master フォルダにカメラ名のファイル名で写します。</div></div>' +
       '<label>監視範囲</label><div><div class="muted" style="margin-bottom:6px">LEDなどの明るさを見る場所です。いくつでも置けます。範囲の中の明るさ(0〜255)がしきい値より上なら「点灯」、以下なら「消灯」です。<br>' +
-      '「確認」を押すと、いま表示中の写真が大きな画面で開き、拡大しながら数画素の大きさまで描いたり直したりできます。一覧の行を右クリックすると消せます。</div>' +
+      '「確認」を押すと、マスター写真が大きな画面で開き、拡大しながら数画素の大きさまで描いたり直したりできます。一覧の行を右クリックすると消せます。</div>' +
       '<div class="row"><button class="primary" id="cLedEdit">確認</button>' + (isNew ? '' : '<button id="cRecheck">記録を検査し直す</button>') + '<span class="muted" id="cPhotoInfo">写真を読み込んでいます…</span></div>' +
       '<div id="ledTable" style="margin-top:6px"></div><div id="ledPrev"></div></div>' +
       '</div>' +
@@ -1809,6 +1813,8 @@
     let ledMeas = {};
     let ledLum = {}; // 監視範囲ごとの画素の明るさ(明るい所・暗い所の色分け用)
     let ledUrl = null, ledName = '';
+    let masterPending = null; // 選んだがまだ写していないマスター写真 { blob, from }
+    let masterMissing = false;
     const remeasure = async () => {
       ledMeas = {};
       ledLum = {};
@@ -1974,6 +1980,10 @@
       if (!demo && !CM.tempDirs[cam.id] && !CM.camHasFolder(cam)) { tell('このPCで「このフォルダを選ぶ」を押して、そのパスのフォルダを選んでください。'); return; }
       const pickedDir = CM.tempDirs[cam.id];
       if (CM.settings.cameras.some((c) => c.no === cam.no && c.id !== cam.id)) { tell('番号 ' + cam.no + ' はほかのカメラが使っています。別の番号にしてください。'); return; }
+      if (masterPending) {
+        try { await CM.setMaster(cam, masterPending.blob, masterPending.from, CM.settings.cameras); masterPending = null; }
+        catch (e) { tell('マスター写真を写せませんでした(' + ((e && e.message) || e) + ')。ツールのフォルダに書き込めるか確かめてください。'); return; }
+      }
       const next = JSON.parse(JSON.stringify(CM.settings));
       const i = next.cameras.findIndex((c) => c.id === cam.id);
       const ledsBefore = i >= 0 ? ledKey(next.cameras[i].leds) : null;
@@ -2004,22 +2014,86 @@
       await deleteCamera(cam.id);
       closeModal();
     };
-    /* 描くもとにする写真: 定期撮影でいま表示中の写真。なければフォルダのいちばん新しい写真 */
+    const useLedBlob = (blob, name) => {
+      ledFile = blob;
+      if (ledUrl) URL.revokeObjectURL(ledUrl);
+      ledUrl = URL.createObjectURL(blob);
+      ledName = name;
+    };
+    /* マスター写真の欄 */
+    const showMaster = () => {
+      const box = $('#cMasterInfo', m);
+      if (!box) return;
+      const c = collect();
+      const store = CM.masterStore();
+      $('#cMasterShown', m).disabled = $('#cMasterFile', m).disabled = !store;
+      if (!store) { box.innerHTML = '<span class="warn-text">ツールのフォルダを選ぶと設定できます。</span>'; return; }
+      if (masterPending) {
+        const f = CM.masterFileName(c, CM.masterExt(masterPending.from, masterPending.blob.type), CM.settings.cameras);
+        box.innerHTML = '<b>' + esc(masterPending.from) + '</b><span class="muted">(保存すると master/' + esc(f) + ' に写します)</span>';
+        return;
+      }
+      if (!c.master) { box.innerHTML = '<span class="warn-text">未設定です。表示中の写真か、ファイルから選んでください。</span>'; return; }
+      if (masterMissing) { box.innerHTML = '<span class="warn-text">master/' + esc(c.master.file) + ' が見つかりません。選び直してください。</span>'; return; }
+      const f = CM.masterFileName(c, CM.masterExt(c.master.file), CM.settings.cameras);
+      box.innerHTML = '<b>master/' + esc(c.master.file) + '</b>' + (f.toLowerCase() !== c.master.file.toLowerCase() ? '<span class="muted">(保存すると ' + esc(f) + ' に名前を変えます)</span>' : '') +
+        (c.master.from ? '<span class="muted">(元: ' + esc(c.master.from) + ')</span>' : '');
+    };
+    /* 描くもとにする写真: マスター写真。未設定なら、定期撮影で表示中の写真(なければフォルダのいちばん新しい写真) */
     const loadPhoto = async () => {
-      let got = await CM.shownPhoto(collect(), shownRecord(cam.id));
+      const c = collect();
+      let note = '';
+      if (masterPending) {
+        useLedBlob(masterPending.blob, 'マスター写真にする写真 ' + masterPending.from);
+        $('#cPhotoInfo', m).textContent = ledName;
+        showMaster();
+        return { blob: masterPending.blob };
+      }
+      masterMissing = false;
+      if (c.master) {
+        const b = await CM.readMaster(c);
+        if (!m.isConnected) return null;
+        if (b) {
+          useLedBlob(b, 'マスター写真 ' + c.master.file);
+          $('#cPhotoInfo', m).textContent = ledName;
+          showMaster();
+          return { blob: b };
+        }
+        masterMissing = true;
+        note = 'マスター写真が見つからないので、';
+      } else note = 'マスター写真が未設定なので、';
+      showMaster();
+      const got = await CM.shownPhoto(c, shownRecord(cam.id));
       if (!m.isConnected) return null;
       if (!got) { $('#cPhotoInfo', m).textContent = CM.camHasFolder(cam) || CM.tempDirs[cam.id] ? '写真を読めませんでした。「この設定で1枚読む」で理由を確かめられます。' : '写真のフォルダを選ぶと、ここに写真が出ます。'; return null; }
-      ledFile = got.blob;
-      if (ledUrl) URL.revokeObjectURL(ledUrl);
-      ledUrl = URL.createObjectURL(got.blob);
-      ledName = (got.shown ? '定期撮影で表示中の写真 ' : (got.gone ? '表示中の写真は元のフォルダから消されているため、フォルダのいちばん新しい写真 ' : 'フォルダのいちばん新しい写真 ')) + got.name;
-      $('#cPhotoInfo', m).textContent = ledName + (got.at ? '(' + U.fmtDateTime(got.at) + ')' : '');
+      useLedBlob(got.blob, (got.shown ? '定期撮影で表示中の写真 ' : 'フォルダのいちばん新しい写真 ') + got.name);
+      $('#cPhotoInfo', m).textContent = note + ledName + (got.at ? '(' + U.fmtDateTime(got.at) + ')' : '') + ' で描きます。';
       return got;
     };
+    const pickMaster = async (blob, from) => {
+      masterPending = { blob: blob, from: from };
+      await loadPhoto();
+      await showLeds();
+    };
+    $('#cMasterShown', m).onclick = async () => {
+      const got = await CM.shownPhoto(collect(), shownRecord(cam.id));
+      if (!got) { tell('写真を読めませんでした。先に写真のフォルダを選んでください。'); return; }
+      await pickMaster(got.blob, got.name);
+    };
+    $('#cMasterFile', m).onclick = () => $('#cMasterInput', m).click();
+    $('#cMasterInput', m).onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!/^image\//.test(f.type || '') && !U.isImageName(f.name)) { tell('写真のファイルを選んでください。'); return; }
+      await pickMaster(f, f.name);
+    };
+    $('#cName', m).addEventListener('input', showMaster);
     const showLeds = async () => { await remeasure(); renderLedTable(); renderLedPrev(); };
     (async () => { if (await loadPhoto()) await showLeds(); })();
     $('#cLedEdit', m).onclick = async () => {
       if (!ledFile && !(await loadPhoto())) { tell('写真を読めませんでした。先に写真のフォルダを選んでください。'); return; }
+      if (!masterPending && (!cam.master || masterMissing)) toast('マスター写真が' + (masterMissing ? '見つかりません' : '未設定です') + '。上の「マスター写真」で選んでください。', 'info', { seconds: 5 });
       const res = await frameEditor({ kind: 'led', title: '監視範囲の確認(' + cam.name + ')', url: ledUrl, name: ledName, frames: leds, makeNew: (list, r) => S.newLed(list, r) });
       if (res) leds = res;
       await showLeds();
@@ -3020,6 +3094,8 @@
       if (!m.isConnected) return;
       // 記録の保存先がフォルダなら、中に使うフォルダを作る(もうあれば何もしない)
       if (CM.backend && CM.backend.mkdir) { try { made = await CM.prepareStore(); } catch (e) { made = null; } }
+      let masterDir = false;
+      if (!demo) { try { masterDir = (await CM.prepareMaster()) || (await CM.hasMasterDir()); } catch (e) { masterDir = false; } }
       const hasN = typeof Notification !== 'undefined';
       const perm = hasN ? Notification.permission : 'none';
       const kind = CM.backend ? CM.backend.kind : null;
@@ -3029,6 +3105,9 @@
           (CM.htmlFolderPath() ? '<div>このHTMLの場所: <b>' + esc(CM.htmlFolderPath()) + '</b></div>' : '') +
           (CM.sharedRoot && CM.shared.status === 'missing' ? '<div class="row" style="margin-top:6px"><b>この中に ' + CM.SHARED_FILE + ' がありません。</b><button class="primary" data-su="shared-create">今の設定で作る</button></div>' : '') +
           '<div class="muted">設定(カメラ、写真のフォルダのパス、アラートなど)は、このHTMLと同じフォルダの ' + CM.SHARED_FILE + ' に置き、全員で同じものを使います。ブラウザは自分の置き場所を開けないので、各PCで一度だけこのHTMLがあるフォルダを選んでください(書き込みの許可を聞かれます)。ファイルがなければ、今の画面の設定で作ります。PCの中には設定を置きません。</div>'),
+        row(demo || !CM.sharedRoot ? 'opt' : masterDir, 'マスター写真のフォルダ', demo ? '<span class="muted">デモでは作りません。</span>'
+          : masterDir ? '<span>ツールのフォルダの中に ' + CM.MASTER_DIR + ' フォルダがあります。カメラごとのマスター写真を置きます。</span>'
+            : '<div class="row"><span class="muted">' + (CM.sharedRoot ? 'まだ作れていません(書き込みの許可が要ります)。' : 'ツールのフォルダを選ぶと作ります。') + '</span>' + (CM.sharedRoot ? '<button data-su="master">フォルダを作る</button>' : '') + '</div>'),
         row(!!CM.pc, 'このPCの名前', '<div class="row"><input type="text" id="suPc" value="' + esc(CM.pc) + '" maxlength="40" placeholder="例: 事務所PC-1" style="width:200px"><button data-su="pc">このPCに覚えさせる</button></div><div class="muted">対応の記録に名前といっしょに付きます。</div>'),
         row(cams.length ? cams.every((c) => CM.camReady(c)) : 'opt', 'カメラの写真のフォルダ', !cams.length
           ? '<span class="muted">カメラを追加するときに、写真のフォルダの絶対パスを入れて、そのフォルダを選びます。</span>'
@@ -3070,6 +3149,7 @@
         if (k === 'store-folder') { await CM.setStorage('folder'); ui.draft = null; }
         if (k === 'store-browser') { await CM.setStorage('browser'); ui.draft = null; }
         if (k === 'mkdir') await CM.prepareStore();
+        if (k === 'master') { await ST.ensurePermission(CM.sharedRoot, 'readwrite', true); await CM.prepareMaster(); }
         if (k === 'shared-create') await createShared();
         if (k === 'notify') await Notification.requestPermission();
       } catch (err) {

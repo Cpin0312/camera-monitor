@@ -97,6 +97,27 @@ test('監視範囲ごとのコントラスト', () => {
   assert.strictEqual(S.newLed([], { x: 0, y: 0, w: 0.1, h: 0.1 }).ct, 1);
 });
 
+test('カメラ名をファイル名に使える形にする(マスター写真)', () => {
+  assert.strictEqual(U.safeFileName('入口カメラ'), '入口カメラ');
+  assert.strictEqual(U.safeFileName('A/B:C*D?"E"<F>|G\\H'), 'A_B_C_D__E__F__G_H');
+  assert.strictEqual(U.safeFileName('  前後の空白とおわりの点. . '), '前後の空白とおわりの点');
+  assert.strictEqual(U.safeFileName('CON'), 'CON_');
+  assert.strictEqual(U.safeFileName('nul.txt'), 'nul_.txt');
+  assert.strictEqual(U.safeFileName('a\tb'), 'a_b');
+  assert.strictEqual(U.safeFileName('あ'.repeat(100)).length, 80);
+  assert.strictEqual(U.safeFileName(''), '');
+  const n = S.normalize({ cameras: [
+    { id: 'a', name: 'A', master: { file: 'A.jpg', from: 'x.jpg', at: 5 } },
+    { id: 'b', name: 'B', master: { file: '../B.jpg' } },
+    { id: 'c', name: 'C', master: { file: 'sub\\C.jpg' } },
+    { id: 'd', name: 'D', master: 'D.jpg' },
+  ] });
+  assert.deepStrictEqual(n.cameras[0].master, { file: 'A.jpg', from: 'x.jpg', at: 5 });
+  assert.strictEqual(n.cameras[1].master, undefined, 'フォルダをまたぐ名前は使わない');
+  assert.strictEqual(n.cameras[2].master, undefined);
+  assert.strictEqual(n.cameras[3].master, undefined);
+});
+
 test('見比べの違う所の枠', () => {
   const W = 64, H = 32;
   const a = new Uint8Array(W * H), b = new Uint8Array(W * H);

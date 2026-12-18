@@ -205,8 +205,18 @@
     return Math.min(max, Math.max(min, n));
   }
 
+  /* カメラ名などをファイル名に使える形にする。
+   * Windowsでファイル名に使えない字(\ / : * ? " < > |)と制御文字は「_」に変え、前後の空白と最後の「.」は取る。
+   * CON・NUL など、Windowsが使わせない名前は後ろに「_」を付ける。長すぎる名前は80字で切る */
+  function safeFileName(s) {
+    let t = String(s == null ? '' : s).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').trim().replace(/[. ]+$/, '');
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(t)) t = t.replace(/^([^.]*)/, '$1_');
+    if (t.length > 80) t = t.slice(0, 80).replace(/[. ]+$/, '');
+    return t;
+  }
+
   const api = {
-    IMAGE_EXT, pad, uid, ymd, ym, hm, hms, fmtDateTime, startOfDay, parseYmd,
+    safeFileName, IMAGE_EXT, pad, uid, ymd, ym, hm, hms, fmtDateTime, startOfDay, parseYmd,
     isImageName, normFolder, pickImage, diffPercent, diffRegions,
     nextSlot, thinRecords, worstResult, RESULT_RANK, toCsv, csvEscape, escapeHtml, clampNum,
   };
