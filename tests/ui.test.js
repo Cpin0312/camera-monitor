@@ -228,6 +228,30 @@ async function demoRun() {
     check(w.CMUI.day === yd, '前の日で1日戻る');
     click(w, $(w, '.tl-day [data-day="today"]'), '今日'); await sleep(300);
     check(w.CMUI.day === today, '「今日」で今日に戻る');
+    // 見出しの幅は日によって変えない(幅を決めて、数字は同じ幅の字にする)
+    const css = fs.readFileSync(path.join(APP, 'css', 'app.css'), 'utf8');
+    check(/\.tl-head \.tl-title \{[^}]*width: 15\.5em[^}]*white-space: nowrap[^}]*tabular-nums/.test(css) && $(w, '.tl-head .tl-title') && /本日/.test(text(w, '.tl-title')), '撮影タイムラインの見出しは幅が決まっていて、日付の長さで横の部品がずれない');
+    // 日付はカレンダーからも選べる
+    const cb = $(w, '#dayPick + .cal-btn');
+    check(!!cb && $$(w, '.tl-day .cal-btn').length === 1, '日付の欄の右にカレンダーのボタンがある');
+    click(w, cb, 'カレンダーを開く'); await sleep(50);
+    const pop = $(w, '.cal-pop');
+    const ym = (d) => d.getFullYear() + '年' + (d.getMonth() + 1) + '月';
+    check(!!pop && text(w, '.cal-title') === ym(new Date()) && !!$(w, '.cal-pop [data-cal-day="' + today + '"].today.sel') && $$(w, '.cal-pop .cal-w').length === 7 && /日月火水木金土/.test($$(w, '.cal-pop .cal-w').map((e) => e.textContent).join('')), 'カレンダーは今の月を出し、今日に印が付く(日〜土)');
+    const tm = new Date(); tm.setDate(tm.getDate() + 1);
+    if (w.CMUtil.ymd(tm).slice(0, 7) === today.slice(0, 7)) check($(w, '.cal-pop [data-cal-day="' + w.CMUtil.ymd(tm) + '"]').disabled, '今日より先の日は選べない');
+    click(w, $(w, '.cal-pop [data-cal-mon="-1"]'), '前の月'); await sleep(50);
+    const pm = new Date(); pm.setDate(1); pm.setMonth(pm.getMonth() - 1);
+    check(text(w, '.cal-title') === ym(pm), '前の月へ移れる');
+    const pick = w.CMUtil.ymd(new Date(pm.getFullYear(), pm.getMonth(), 10));
+    click(w, $(w, '.cal-pop [data-cal-day="' + pick + '"]'), '前の月の10日'); await sleep(300);
+    check(w.CMUI.day === pick && !$(w, '.cal-pop') && $(w, '#dayPick').value === pick && text(w, '.tl-title').indexOf(pick.replace(/-/g, '/')) >= 0, 'カレンダーで選ぶと、その日に切り替わりカレンダーは閉じる');
+    check($$(w, '.tl-day .cal-btn').length === 1, '描き直しても、カレンダーのボタンは1つ');
+    click(w, $(w, '#dayPick + .cal-btn'), 'もう一度開く'); await sleep(50);
+    check(!!$(w, '.cal-pop [data-cal-day="' + pick + '"].sel'), '選んだ日に印が付く');
+    w.document.body.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true })); await sleep(50);
+    check(!$(w, '.cal-pop'), 'カレンダーの外を押すと閉じる');
+    click(w, $(w, '.tl-day [data-day="today"]'), '今日'); await sleep(300);
   }
   check($(w, '.main-bar #captureNow') && $(w, '.main-bar #editCam') && !$(w, '.mainimg button') && !$(w, '.mainimg .stamp'), '大きな写真の上は写真と枠だけ。日時・前後・拡大・操作は写真の下の帯にある');
   check($$(w, '.tl-seg.ok, .tl-seg.alert, .tl-seg.fail').length >= 3, '色のついた目盛りがある');
@@ -398,6 +422,16 @@ async function demoRun() {
   change(w, $(w, '[data-af="type"]'), 'led', '種類 点灯・消灯'); await sleep(300);
   check($$(w, '[data-alertrow]').length <= allRows, '種類で絞り込める: ' + $$(w, '[data-alertrow]').length + '/' + allRows);
   change(w, $(w, '[data-af="type"]'), '', '種類すべて'); await sleep(300);
+  {
+    check(!!$(w, '[data-af="from"] + .cal-btn') && !!$(w, '[data-af="to"] + .cal-btn'), 'アラートの期間の欄もカレンダーから選べる');
+    const keepF = Object.assign({}, w.CMUI.alertFilter);
+    click(w, $(w, '[data-af="from"] + .cal-btn'), 'アラートの期間(から)のカレンダー'); await sleep(50);
+    const d1 = $(w, '.cal-pop [data-cal-day]:not([disabled])');
+    const v1 = d1 && d1.dataset.calDay;
+    if (d1) click(w, d1, '1日を選ぶ'); await sleep(300);
+    check(!!v1 && w.CMUI.alertFilter.from === v1 && $(w, '[data-af="from"]').value === v1 && !$(w, '.cal-pop'), 'カレンダーで選んだ日が期間に入る: ' + v1);
+    Object.assign(w.CMUI.alertFilter, keepF); w.CMUI.render(); await sleep(300);
+  }
   if ($(w, '[data-apick]')) {
     change(w, $(w, '[data-apick]'), true, 'アラートを選ぶ'); await sleep(200);
     check(!$(w, '#alertPickClear').disabled && /チェック 1件/.test(text(w, '.alert-bar')), 'アラートにもチェックの数と「すべて外す」');
@@ -412,6 +446,7 @@ async function demoRun() {
   check(ac > 0 && $$(w, '.hcard .dot.alert').length === ac, 'アラートだけに絞れる: ' + ac);
   check(!$(w, '[data-hf="result"] option[value="fail"]') && $$(w, '.hcard .dot.fail').length === 0, '履歴に失敗の選択肢も失敗の記録もない');
   change(w, $(w, '[data-hf="result"]'), '', '結果 すべて'); await sleep(500);
+  check(!!$(w, '[data-hf="from"] + .cal-btn') && !!$(w, '[data-hf="to"] + .cal-btn') && $$(w, 'input[type="date"]').every((el) => el.nextElementSibling && el.nextElementSibling.classList.contains('cal-btn')), '履歴の日付の欄もカレンダーから選べる(画面のどの日付の欄にもボタンがある)');
   const picks = $$(w, '[data-pick]:not([disabled])');
   change(w, picks[0], true, 'pick1'); await sleep(200);
   change(w, $$(w, '[data-pick]:not([disabled])')[1], true, 'pick2'); await sleep(300);

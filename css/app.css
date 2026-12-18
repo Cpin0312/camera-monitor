@@ -680,3 +680,25 @@ button[data-fe="map"].on { background: var(--blue); border-color: var(--blue); c
 body.psz-drag, body.psz-drag * { user-select: none; }
 body.psz-drag.psz-col, body.psz-drag.psz-col * { cursor: col-resize !important; }
 body.psz-drag.psz-row, body.psz-drag.psz-row * { cursor: row-resize !important; }
+
+/* 撮影タイムラインの見出しは、日付の長さが日によって違っても幅を変えない(横の日付の切り替えがずれないように) */
+.tl-head .tl-title { display: inline-block; flex: none; width: 15.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* 日付の欄のカレンダー(打ち込みに加えて、表から選ぶ) */
+input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
+.cal-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 5px; margin-left: 2px; vertical-align: middle; }
+.cal-btn svg.i { width: 16px; height: 16px; }
+.cal-pop { position: fixed; z-index: 1000; width: 260px; padding: 10px; background: var(--panel, #1b2130); color: var(--text, #e6ebf3); border: 1px solid var(--line, #2c3446); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cal-head button { padding: 2px 6px; }
+.cal-head svg.i { width: 14px; height: 14px; }
+.cal-title { font-size: 14px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.cal-w { font-size: 11px; color: var(--muted, #9aa4b5); padding: 2px 0; }
+.cal-grid button { padding: 5px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cal-grid .sun { color: #ff8a8a; }
+.cal-grid .sat { color: #8ab8ff; }
+.cal-grid button.today { outline: 1px solid var(--accent, #4aa3ff); }
+.cal-grid button.sel { background: var(--accent, #4aa3ff); color: #fff; }
+.cal-grid button[disabled] { opacity: .3; cursor: default; }
+.cal-foot { display: flex; justify-content: space-between; margin-top: 8px; }

@@ -54,6 +54,7 @@
     cal: '<svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4M7.5 13h2M11 13h2M14.5 13h2M7.5 16.5h2M11 16.5h2"/></svg>',
     bell: '<svg class="i" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15z" fill="currentColor"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
     film: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor" stroke="none"/><path d="M7 5v14M17 5v14" stroke="var(--panel)" stroke-width="1.6"/></svg>',
+    cal: '<svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
     book: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6.5c3-1.5 6-1.5 9 .5 3-2 6-2 9-.5v12c-3-1.5-6-1.5-9 .5-3-2-6-2-9-.5z" fill="currentColor"/></svg>',
     thumbsIco: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="13" rx="2" fill="currentColor" stroke="none"/><path d="M8 3.5h11.5V15"/></svg>',
     alertTri: '<svg viewBox="0 0 24 24"><path d="M12 2.5l10.5 18.5h-21z" fill="#f2c230" stroke="#f2c230" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 9v6" stroke="#2b2100" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="18" r="1.3" fill="#2b2100"/></svg>',
@@ -2360,6 +2361,96 @@
   let pszTimer = null;
   const pszLater = () => { if (pszTimer) return; pszTimer = setTimeout(() => { pszTimer = null; pszScan(); }, 30); };
   ui.panelScan = pszScan;
+
+  /* 日付の欄(input type=date)は、打ち込みに加えてカレンダーからも選べる。欄の右にボタンを足し、押すと月の表を出す。
+     画面を描き直しても付くように、ページの変化を見て足す。選ぶと欄の値を変え、打ち込んだ時と同じく input・change を起こす */
+  const CAL_WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+  let calPop = null;
+  function calClose() { if (calPop) { calPop.remove(); calPop = null; } }
+  function calSetup() {
+    $$('input[type="date"]').forEach((inp) => {
+      if (inp.dataset.cal || inp.closest('.cal-pop')) return;
+      inp.dataset.cal = '1';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cal-btn';
+      b.title = 'カレンダーから選ぶ';
+      b.setAttribute('aria-label', 'カレンダーから選ぶ');
+      b.innerHTML = ICON.cal;
+      if (inp.disabled) b.disabled = true;
+      inp.insertAdjacentElement('afterend', b);
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); calOpen(inp, b); });
+    });
+    if (calPop && !document.contains(calPop.calInput)) calClose(); // 欄が描き直されて消えたら閉じる
+  }
+  function calOpen(inp, btn) {
+    if (calPop && calPop.calInput === inp) { calClose(); return; }
+    calClose();
+    const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    const sel = ok(inp.value) ? inp.value : '';
+    const start = sel || U.ymd(new Date());
+    let y = +start.slice(0, 4), m = +start.slice(5, 7) - 1;
+    const pop = document.createElement('div');
+    pop.className = 'cal-pop';
+    pop.calInput = inp;
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'カレンダー');
+    const pad = (n) => String(n).padStart(2, '0');
+    const draw = () => {
+      const today = U.ymd(new Date());
+      const min = ok(inp.min) ? inp.min : '', max = ok(inp.max) ? inp.max : '';
+      const out = (v) => (min && v < min) || (max && v > max);
+      const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
+      let h = '<div class="cal-head"><button type="button" data-cal-mon="-1" title="前の月" aria-label="前の月">' + ICON.left + '</button>' +
+        '<b class="cal-title">' + y + '年' + (m + 1) + '月</b>' +
+        '<button type="button" data-cal-mon="1" title="次の月" aria-label="次の月">' + ICON.right + '</button></div><div class="cal-grid">' +
+        CAL_WEEK.map((d, i) => '<span class="cal-w' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + d + '</span>').join('');
+      for (let i = 0; i < first; i++) h += '<span></span>';
+      for (let d = 1; d <= days; d++) {
+        const v = y + '-' + pad(m + 1) + '-' + pad(d);
+        const dow = (first + d - 1) % 7;
+        const cls = [v === sel ? 'sel' : '', v === today ? 'today' : '', dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''].filter(Boolean).join(' ');
+        h += '<button type="button" data-cal-day="' + v + '"' + (cls ? ' class="' + cls + '"' : '') + (out(v) ? ' disabled' : '') + '>' + d + '</button>';
+      }
+      h += '</div><div class="cal-foot"><button type="button" data-cal-day="' + today + '"' + (out(today) ? ' disabled' : '') + '>今日</button>' +
+        '<button type="button" data-cal-close="1">閉じる</button></div>';
+      pop.innerHTML = h;
+    };
+    draw();
+    pop.addEventListener('mousedown', (e) => e.stopPropagation());
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = e.target.closest('button');
+      if (!t || t.disabled) return;
+      if (t.dataset.calMon) {
+        m += +t.dataset.calMon;
+        if (m < 0) { m = 11; y--; } else if (m > 11) { m = 0; y++; }
+        draw();
+      } else if (t.dataset.calClose) calClose();
+      else if (t.dataset.calDay) {
+        inp.value = t.dataset.calDay;
+        calClose();
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    document.body.appendChild(pop);
+    calPop = pop;
+    // ボタンの下に出す。画面からはみ出す時は上や左へずらす
+    const r = btn.getBoundingClientRect();
+    const pw = pop.offsetWidth || 260, ph = pop.offsetHeight || 300;
+    let left = Math.min(r.left, window.innerWidth - pw - 8), top = r.bottom + 4;
+    if (top + ph > window.innerHeight - 8 && r.top - ph - 4 > 0) top = r.top - ph - 4;
+    pop.style.left = Math.max(8, left) + 'px';
+    pop.style.top = Math.max(8, top) + 'px';
+  }
+  document.addEventListener('mousedown', (e) => { if (calPop && !calPop.contains(e.target)) calClose(); });
+  document.addEventListener('keydown', (e) => { if (calPop && e.key === 'Escape') calClose(); });
+  ui.calSetup = calSetup;
+  new MutationObserver((muts) => {
+    if (muts.some((m) => m.addedNodes.length || m.removedNodes.length)) calSetup();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  calSetup();
   new MutationObserver((muts) => {
     if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && !(n.classList && n.classList.contains('psz-h'))))) pszLater();
   }).observe(document.documentElement, { childList: true, subtree: true });
